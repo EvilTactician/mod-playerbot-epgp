@@ -1,0 +1,630 @@
+/*
+ * mod-playerbot-epgp: raids. Which raids and bosses there are, and the EP for killing them, for serious
+ * attempts and, if configured, for time.
+ *
+ * Boss kills and pulls are seen on the instance's map thread and queued; EP is handed out on the world
+ * thread, in ProcessRaidEvents.
+ *
+ * Released under the MIT License.
+ */
+
+#include "PlayerbotEPGP.h"
+#include "Chat.h"
+#include "Config.h"
+#include "Creature.h"
+#include "DBCStores.h"
+#include "DatabaseEnv.h"
+#include "Field.h"
+#include "GameObject.h"
+#include "GameTime.h"
+#include "Group.h"
+#include "Guild.h"
+#include "GuildMgr.h"
+#include "InstanceScript.h"
+#include "Map.h"
+#include "MapMgr.h"
+#include "ObjectAccessor.h"
+#include "ObjectMgr.h"
+#include "QueryResult.h"
+#include "Player.h"
+#include "ScriptMgr.h"
+#include "StringFormat.h"
+#include <algorithm>
+#include <cmath>
+#include <mutex>
+#include <unordered_set>
+
+namespace PlayerbotEPGP
+{
+    namespace
+    {
+        constexpr uint32 WARN_DELAY = 60;               // seconds after a player enters the raid
+        constexpr uint32 VERDICT_DELAY = 5;             // a kill can be credited a moment after the fight ends
+        constexpr uint32 PROGRESSION_QUEST = 66000;     // mod-individual-progression: + the stage
+        constexpr uint8 PROGRESSION_STAGES = 18;
+        constexpr uint8 STAGE_TBC = 8, STAGE_WOTLK = 13;
+
+        // In the order they open. Difficulty 2 of Naxxramas and Onyxia are progression's 40 player versions.
+        std::vector<RaidInfo> const RAIDS =
+        {
+            // map, expansion, difficulty, stage, weight, opens after
+            { 409, 0, 0,  0, 100,   0 },    // Molten Core
+            { 249, 0, 2,  1, 100, 409 },    // Onyxia's Lair
+            { 469, 0, 0,  2, 120, 249 },    // Blackwing Lair
+            { 309, 0, 0,  3,  50, 469 },    // Zul'Gurub
+            { 509, 0, 0,  4,  50, 469 },    // Ruins of Ahn'Qiraj
+            { 531, 0, 0,  4, 140, 469 },    // Temple of Ahn'Qiraj
+            { 533, 0, 2,  6, 160, 531 },    // Naxxramas
+            { 532, 1, 0,  8,  60, 533 },    // Karazhan
+            { 565, 1, 0,  8, 100, 533 },    // Gruul's Lair
+            { 544, 1, 0,  8, 100, 533 },    // Magtheridon's Lair
+            { 548, 1, 0,  9, 120, 532 },    // Serpentshrine Cavern
+            { 550, 1, 0,  9, 120, 532 },    // Tempest Keep
+            { 534, 1, 0, 10, 140, 550 },    // Hyjal Summit
+            { 564, 1, 0, 10, 140, 550 },    // Black Temple
+            { 568, 1, 0, 12,  60, 564 },    // Zul'Aman
+            { 580, 1, 0, 12, 160, 564 },    // Sunwell Plateau
+            { 533, 2, 0, 13, 100, 580 },    // Naxxramas
+            { 615, 2, 0, 13, 100, 580 },    // The Obsidian Sanctum
+            { 616, 2, 0, 13, 100, 580 },    // The Eye of Eternity
+            { 624, 2, 0, 13,  50, 580 },    // Vault of Archavon
+            { 603, 2, 0, 14, 120, 533 },    // Ulduar
+            { 649, 2, 0, 15, 140, 603 },    // Trial of the Crusader
+            { 249, 2, 0, 15, 100, 603 },    // Onyxia's Lair
+            { 631, 2, 0, 16, 160, 649 },    // Icecrown Citadel
+            { 724, 2, 0, 17, 160, 631 },    // The Ruby Sanctum
+        };
+
+        struct RaidEvent
+        {
+            enum { KILL, PULL, ENTERED, INSTANCE_REMOVED } type;
+            uint32 map = 0, instance = 0;
+            uint8 difficulty = 0;
+            uint32 encounter = 0;
+            ObjectGuid boss;
+        };
+        std::mutex eventLock;
+        std::vector<RaidEvent> events;
+
+        struct Lockout { bool killed = false; uint32 attempts = 0; };
+        std::map<uint32, std::map<uint32, Lockout>> lockouts;       // instance -> encounter
+
+        // A fight that's going on.
+        struct Pull
+        {
+            uint32 map = 0;
+            uint8 difficulty = 0;
+            uint32 encounter = 0;
+            ObjectGuid boss;
+            uint32 start = 0, end = 0;
+            std::size_t raiders = 0, dead = 0;
+        };
+        std::unordered_map<uint32, Pull> pulls;                     // by instance
+
+        struct Instance
+        {
+            uint32 map = 0;
+            uint32 lastActivity = 0, timePaid = 0;                  // time EP
+            uint32 warnAt = 0;
+            std::string lastKill;                                   // for chests
+        };
+        std::unordered_map<uint32, Instance> instances;
+
+        uint32 Now() { return uint32(GameTime::GetGameTime().count()); }
+
+        DungeonEncounterList const* Encounters(uint32 mapId, uint8 difficulty)
+        {
+            // Icecrown Citadel and the Ruby Sanctum have no list of their own for heroic.
+            if (mapId == 631 || mapId == 724)
+                difficulty %= 2;
+            if (DungeonEncounterList const* list = sObjectMgr->GetDungeonEncounterList(mapId, Difficulty(difficulty)))
+                return list;
+            return difficulty == 1 || difficulty == 3 ? sObjectMgr->GetDungeonEncounterList(mapId, Difficulty(0)) : nullptr;
+        }
+
+        // One record for normal and heroic: the encounter with the same index on the normal difficulty.
+        uint32 RecordKey(RaidInfo const& raid, DungeonEncounterEntry const* encounter)
+        {
+            if (raid.difficulty || encounter->difficulty < 2)
+                return encounter->id;
+            if (DungeonEncounterList const* list = Encounters(raid.map, uint8(encounter->difficulty % 2)))
+                for (DungeonEncounter const* e : *list)
+                    if (e->dbcEntry->encounterIndex == encounter->encounterIndex)
+                        return e->dbcEntry->id;
+            return encounter->id;
+        }
+
+        uint32 WeightOf(RaidInfo const& raid)
+        {
+            auto const& weights = GetConfig().raidWeight;
+            // Progression's 40 player versions share a map with the Wrath ones: "533.40" in the config.
+            auto itr = weights.find(raid.difficulty == 2 ? raid.map + 10000 : raid.map);
+            return itr != weights.end() ? itr->second : raid.weight;
+        }
+
+        void Award(Map* map, RaidInfo const& raid, uint32 guildId, EffortType type, float amount)
+        {
+            for (Player* player : GetRaiders(map))
+            {
+                if (player->GetGuildId() != guildId)
+                    continue;
+                Category const category = GetCategory(player);
+                int32 const ep = int32(std::lround(amount * GetConfig().multiplier[category]));
+                AddEffort(guildId, raid.expansion, player->GetGUID().GetCounter(), category, raid.map, map->GetInstanceId(), type, ep);
+            }
+        }
+
+        void Announce(Map* map, std::string const& text)
+        {
+            if (!GetConfig().announce)
+                return;
+            for (Player* player : GetRaiders(map))
+                if (!IsBot(player))
+                    Tell(player, text);
+        }
+
+        void SaveLockout(uint32 instance, uint32 encounter, Lockout const& l)
+        {
+            CharacterDatabase.Execute("REPLACE INTO `mod_playerbot_epgp_lockout` (`instance`, `encounter`, `killed`, `attempts`) "
+                "VALUES ({}, {}, {}, {})", instance, encounter, l.killed ? 1 : 0, l.attempts);
+        }
+
+        std::string EncounterName(uint32 encounter)
+        {
+            DungeonEncounterEntry const* entry = sDungeonEncounterStore.LookupEntry(encounter);
+            return entry && entry->encounterName[0] ? entry->encounterName[0] : "";
+        }
+
+        void Killed(RaidEvent const& event, Map* map)
+        {
+            RaidInfo const* raid = FindRaid(event.map, event.difficulty);
+            DungeonEncounterEntry const* encounter = sDungeonEncounterStore.LookupEntry(event.encounter);
+            if (!raid || !encounter)
+                return;
+
+            uint32 const key = RecordKey(*raid, encounter);
+            pulls.erase(event.instance);
+            Instance& instance = instances[event.instance];
+            instance.map = event.map;
+            instance.lastActivity = Now();
+            instance.lastKill = EncounterName(event.encounter);
+
+            Lockout& lockout = lockouts[event.instance][key];
+            if (lockout.killed)
+                return;     // some encounters report twice
+            lockout.killed = true;
+            SaveLockout(event.instance, key, lockout);
+
+            uint32 const guildId = GetRaidGuild(map);
+            if (!guildId)
+                return;
+
+            BossRecord& record = GetGuildData(guildId).bosses[key];
+            bool const first = !record.kills;
+            if (first)
+                record.firstKill = Now();
+            record.lastKill = Now();
+            ++record.kills;
+            SaveBoss(guildId, key);
+
+            float const amount = GetConfig().epBoss * WeightOf(*raid) / 100.0f;
+            Award(map, *raid, guildId, EFFORT_BOSS, amount);
+            float const bonus = first ? amount * GetConfig().epFirstKillPercent / 100.0f : 0.0f;
+            if (bonus > 0.0f)
+                Award(map, *raid, guildId, EFFORT_FIRST, bonus);
+            Announce(map, Acore::StringFormat("{}{}: {} EP for everyone in the raid{}.", instance.lastKill,
+                first ? ", the guild's first kill" : "", std::lround(amount + bonus),
+                GetConfig().multiplier[CATEGORY_ALTBOT] != 1.0f || GetConfig().multiplier[CATEGORY_RANDOM] != 1.0f ? " (less for bots)" : ""));
+        }
+
+        void Pulled(RaidEvent const& event)
+        {
+            Instance& instance = instances[event.instance];
+            instance.map = event.map;
+            instance.lastActivity = Now();
+            auto itr = pulls.find(event.instance);
+            if (itr != pulls.end() && !itr->second.end)
+                return;         // still in the same fight
+            Pull pull;
+            pull.map = event.map;
+            pull.difficulty = event.difficulty;
+            pull.encounter = event.encounter;
+            pull.boss = event.boss;
+            pull.start = Now();
+            pulls[event.instance] = pull;
+        }
+
+        // The fight ended without a kill. A serious wipe on a boss the guild hasn't killed pays a little EP.
+        void Wiped(uint32 instanceId, Pull const& pull, Map* map)
+        {
+            Config const& config = GetConfig();
+            RaidInfo const* raid = FindRaid(pull.map, pull.difficulty);
+            DungeonEncounterEntry const* encounter = sDungeonEncounterStore.LookupEntry(pull.encounter);
+            if (!raid || !encounter || pull.end - pull.start < config.attemptSeconds || pull.dead * 2 < pull.raiders)
+                return;
+            uint32 const guildId = GetRaidGuild(map);
+            if (!guildId)
+                return;
+            uint32 const key = RecordKey(*raid, encounter);
+            BossRecord& record = GetGuildData(guildId).bosses[key];
+            if (record.kills)
+                return;
+            ++record.attempts;
+            SaveBoss(guildId, key);
+
+            Lockout& lockout = lockouts[instanceId][key];
+            if (!config.epAttempt || lockout.attempts >= config.attemptsPerBoss)
+                return;
+            ++lockout.attempts;
+            SaveLockout(instanceId, key, lockout);
+            Award(map, *raid, guildId, EFFORT_ATTEMPT, float(config.epAttempt));
+            Announce(map, Acore::StringFormat("Attempt {} on {}: {} EP ({} of {} attempts that give EP this lockout).", record.attempts,
+                EncounterName(pull.encounter), config.epAttempt, lockout.attempts, config.attemptsPerBoss));
+        }
+
+        void UpdatePulls()
+        {
+            for (auto itr = pulls.begin(); itr != pulls.end();)
+            {
+                Pull& pull = itr->second;
+                Map* map = sMapMgr->FindMap(pull.map, itr->first);
+                if (!map)
+                {
+                    itr = pulls.erase(itr);
+                    continue;
+                }
+
+                if (!pull.end)
+                {
+                    std::size_t dead = 0, fighting = 0;
+                    std::vector<Player*> const raiders = GetRaiders(map);
+                    for (Player* player : raiders)
+                    {
+                        dead += player->IsAlive() ? 0 : 1;
+                        fighting += player->IsAlive() && player->IsInCombat() && player->GetMap() == map ? 1 : 0;
+                    }
+                    pull.raiders = std::max(pull.raiders, raiders.size());
+                    pull.dead = std::max(pull.dead, dead);
+                    Creature* boss = map->GetCreature(pull.boss);
+                    if (!fighting || (boss && boss->IsAlive() && !boss->IsInCombat()))
+                        pull.end = Now();
+                }
+                else if (Now() >= pull.end + VERDICT_DELAY)
+                {
+                    Pull const ended = pull;
+                    uint32 const instance = itr->first;
+                    itr = pulls.erase(itr);
+                    Wiped(instance, ended, map);
+                    continue;
+                }
+                ++itr;
+            }
+        }
+
+        void PayTime()
+        {
+            Config const& config = GetConfig();
+            if (!config.epTime || !config.epTimeMinutes)
+                return;
+            uint32 const interval = config.epTimeMinutes * MINUTE;
+            for (auto& [id, instance] : instances)
+            {
+                if (!instance.lastActivity)
+                    continue;
+                if (!instance.timePaid)
+                    instance.timePaid = instance.lastActivity;
+                if (Now() - instance.timePaid < interval)
+                    continue;
+                bool const active = instance.lastActivity >= instance.timePaid;
+                instance.timePaid = Now();
+                Map* map = active ? sMapMgr->FindMap(instance.map, id) : nullptr;
+                RaidInfo const* raid = map ? FindRaid(instance.map, uint8(map->GetDifficulty())) : nullptr;
+                uint32 const guildId = raid ? GetRaidGuild(map) : 0;
+                if (guildId)
+                    Award(map, *raid, guildId, EFFORT_TIME, float(config.epTime));
+            }
+        }
+
+        // Once per raid: what would get in the way of loot.
+        void Warn(uint32 id, Instance& instance)
+        {
+            Map* map = sMapMgr->FindMap(instance.map, id);
+            uint32 const guildId = map ? GetRaidGuild(map) : 0;
+            if (!guildId)
+                return;
+            std::vector<Player*> const raiders = GetRaiders(map);
+            std::string full;
+            uint32 count = 0;
+            Group* group = nullptr;
+            for (Player* player : raiders)
+            {
+                group = player->GetGroup();
+                if (!IsBot(player) || player->GetGuildId() != guildId || player->GetFreeInventorySpace())
+                    continue;
+                if (++count <= 5)
+                    full += (full.empty() ? "" : ", ") + player->GetName();
+            }
+            for (Player* player : raiders)
+            {
+                if (IsBot(player))
+                    continue;
+                if (count)
+                    Tell(player, Acore::StringFormat("Full bags: {}{}. An item they win waits in their mail until there's room.", full,
+                        count > 5 ? Acore::StringFormat(" and {} more", count - 5) : ""));
+                if (group && group->GetLootMethod() != GROUP_LOOT && group->GetLootMethod() != NEED_BEFORE_GREED)
+                    Tell(player, "EPGP needs Group Loot. With the current loot method, items are handed out without it.");
+            }
+        }
+
+        class RaidGlobalScript : public GlobalScript
+        {
+        public:
+            RaidGlobalScript() : GlobalScript("PlayerbotEPGPRaidGlobalScript", {
+                GLOBALHOOK_ON_AFTER_UPDATE_ENCOUNTER_STATE, GLOBALHOOK_ON_INSTANCEID_REMOVED }) { }
+
+            void OnAfterUpdateEncounterState(Map* map, EncounterCreditType type, uint32 creditEntry, Unit* /*source*/, Difficulty /*difficulty*/,
+                std::list<DungeonEncounter const*> const* encounters, uint32 /*dungeonCompleted*/, bool /*updated*/) override
+            {
+                if (!Enabled || !map || !map->IsRaid() || !encounters)
+                    return;
+                for (DungeonEncounter const* e : *encounters)
+                    if (e->creditType == type && e->creditEntry == creditEntry)
+                    {
+                        std::lock_guard<std::mutex> guard(eventLock);
+                        events.push_back({ RaidEvent::KILL, map->GetId(), map->GetInstanceId(), uint8(map->GetDifficulty()), e->dbcEntry->id, {} });
+                        return;
+                    }
+            }
+
+            void OnInstanceIdRemoved(uint32 instanceId) override
+            {
+                std::lock_guard<std::mutex> guard(eventLock);
+                events.push_back({ RaidEvent::INSTANCE_REMOVED, 0, instanceId, 0, 0, {} });
+            }
+        };
+
+        class RaidUnitScript : public UnitScript
+        {
+        public:
+            RaidUnitScript() : UnitScript("PlayerbotEPGPRaidUnitScript", true, { UNITHOOK_ON_UNIT_ENTER_COMBAT }) { }
+
+            void OnUnitEnterCombat(Unit* unit, Unit* /*victim*/) override
+            {
+                if (!Enabled || !unit->IsCreature())
+                    return;
+                Map* map = unit->FindMap();
+                if (!map || !map->IsRaid())
+                    return;
+                DungeonEncounterList const* encounters = Encounters(map->GetId(), uint8(map->GetDifficulty()));
+                if (!encounters)
+                    return;
+                // Difficulty entries count as the creature they're a version of.
+                uint32 const entry = unit->GetEntry(), original = unit->ToCreature()->GetOriginalEntry();
+                for (DungeonEncounter const* e : *encounters)
+                    if (e->creditType == ENCOUNTER_CREDIT_KILL_CREATURE && (e->creditEntry == entry || e->creditEntry == original))
+                    {
+                        std::lock_guard<std::mutex> guard(eventLock);
+                        events.push_back({ RaidEvent::PULL, map->GetId(), map->GetInstanceId(), uint8(map->GetDifficulty()), e->dbcEntry->id, unit->GetGUID() });
+                        return;
+                    }
+            }
+        };
+    }
+
+    std::vector<RaidInfo> GetRaids(uint8 expansion)
+    {
+        std::vector<RaidInfo> list;
+        for (RaidInfo const& raid : RAIDS)
+            if (raid.expansion == expansion && Encounters(raid.map, raid.difficulty))
+                list.push_back(raid);
+        return list;
+    }
+
+    RaidInfo const* FindRaid(uint32 mapId, uint8 difficulty)
+    {
+        RaidInfo const* normal = nullptr;
+        for (RaidInfo const& raid : RAIDS)
+        {
+            if (raid.map != mapId)
+                continue;
+            if (raid.difficulty == difficulty)
+                return &raid;
+            if (!raid.difficulty)
+                normal = &raid;
+        }
+        return normal;
+    }
+
+    bool HasProgression()
+    {
+        return sObjectMgr->GetQuestTemplate(PROGRESSION_QUEST + 1) && sConfigMgr->GetOption<bool>("IndividualProgression.Enable", false, false);
+    }
+
+    uint8 GetStage(Player* player)
+    {
+        for (uint8 stage = PROGRESSION_STAGES; stage; --stage)
+            if (player->GetQuestStatus(PROGRESSION_QUEST + stage) == QUEST_STATUS_REWARDED)
+                return stage;
+        return 0;
+    }
+
+    uint8 RequiredStage(RaidInfo const& raid)
+    {
+        if (raid.map == 309)
+            return sConfigMgr->GetOption<uint8>("IndividualProgression.RequiredZulGurubProgression", raid.stage, false);
+        if (raid.map == 568)
+            return sConfigMgr->GetOption<uint8>("IndividualProgression.RequiredZulAmanProgression", raid.stage, false);
+        return raid.stage;
+    }
+
+    uint8 CurrentExpansion(Player* player)
+    {
+        if (HasProgression())
+        {
+            uint8 const stage = GetStage(player);
+            return stage >= STAGE_WOTLK ? 2 : stage >= STAGE_TBC ? 1 : 0;
+        }
+        return player->GetLevel() > 70 ? 2 : player->GetLevel() > 60 ? 1 : 0;
+    }
+
+    std::vector<BossInfo> GetBosses(RaidInfo const& raid, uint8 difficulty, uint8 locale)
+    {
+        std::vector<BossInfo> bosses;
+        DungeonEncounterList const* list = Encounters(raid.map, difficulty);
+        if (!list)
+            return bosses;
+        for (DungeonEncounter const* e : *list)
+        {
+            BossInfo info;
+            info.key = RecordKey(raid, e->dbcEntry);
+            if (std::any_of(bosses.begin(), bosses.end(), [&](BossInfo const& b) { return b.key == info.key; }))
+                continue;
+            info.index = e->dbcEntry->encounterIndex;
+            info.creature = e->creditType == ENCOUNTER_CREDIT_KILL_CREATURE ? e->creditEntry : 0;
+            char const* name = e->dbcEntry->encounterName[locale];
+            info.name = name && *name ? name : EncounterName(e->dbcEntry->id);
+            bosses.push_back(info);
+        }
+        std::sort(bosses.begin(), bosses.end(), [](BossInfo const& a, BossInfo const& b) { return a.index < b.index; });
+        return bosses;
+    }
+
+    uint32 GetRaidGuild(Map const* map)
+    {
+        std::unordered_map<uint32, uint32> count;
+        for (auto itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
+            if (Player* player = itr->GetSource())
+                if (player->GetGuildId())
+                    ++count[player->GetGuildId()];
+        uint32 best = 0, most = 0;
+        for (auto const& [guild, members] : count)
+            if (members > most || (members == most && guild < best))
+            {
+                best = guild;
+                most = members;
+            }
+        return most >= std::max<uint32>(1, GetConfig().minGuildMembers) ? best : 0;
+    }
+
+    std::vector<Player*> GetRaiders(Map const* map)
+    {
+        std::vector<Player*> list;
+        std::unordered_set<ObjectGuid> seen;
+        std::unordered_set<Group*> groups;
+        for (auto itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
+        {
+            Player* player = itr->GetSource();
+            if (!player || player->IsGameMaster())
+                continue;
+            if (seen.insert(player->GetGUID()).second)
+                list.push_back(player);
+            if (Group* group = player->GetGroup())
+                groups.insert(group);
+        }
+        // A released spirit is outside the instance.
+        for (Group* group : groups)
+            for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+                if (Player* member = ref->GetSource())
+                    if (!member->IsAlive() && !member->IsGameMaster() && seen.insert(member->GetGUID()).second)
+                        list.push_back(member);
+        return list;
+    }
+
+    std::string LootSource(Map* map, ObjectGuid source)
+    {
+        if (source.IsAnyTypeCreature())
+        {
+            Creature* creature = map->GetCreature(source);
+            uint32 const entry = creature ? creature->GetEntry() : source.GetEntry();
+            uint32 const original = creature ? creature->GetOriginalEntry() : entry;
+            if (DungeonEncounterList const* list = Encounters(map->GetId(), uint8(map->GetDifficulty())))
+                for (DungeonEncounter const* e : *list)
+                    if (e->creditType == ENCOUNTER_CREDIT_KILL_CREATURE && (e->creditEntry == entry || e->creditEntry == original))
+                        return EncounterName(e->dbcEntry->id);
+            // One of several bosses of an encounter: the one that was just killed.
+            auto itr = instances.find(map->GetInstanceId());
+            if (creature && (creature->IsDungeonBoss() || creature->isWorldBoss()) && itr != instances.end() && !itr->second.lastKill.empty())
+                return itr->second.lastKill;
+            if (CreatureTemplate const* proto = sObjectMgr->GetCreatureTemplate(entry))
+                return proto->Name;
+            return "";
+        }
+        auto itr = instances.find(map->GetInstanceId());
+        return itr != instances.end() ? itr->second.lastKill : "";
+    }
+
+    void LoadLockouts()
+    {
+        lockouts.clear();
+        // Instances that reset while the server was off.
+        CharacterDatabase.DirectExecute("DELETE FROM `mod_playerbot_epgp_lockout` WHERE `instance` NOT IN (SELECT `id` FROM `instance`)");
+        if (QueryResult result = CharacterDatabase.Query("SELECT `instance`, `encounter`, `killed`, `attempts` FROM `mod_playerbot_epgp_lockout`"))
+            do
+            {
+                Field* f = result->Fetch();
+                lockouts[f[0].Get<uint32>()][f[1].Get<uint32>()] = { f[2].Get<uint8>() != 0, f[3].Get<uint32>() };
+            } while (result->NextRow());
+    }
+
+    void OnRaidEntered(Player* player)
+    {
+        Map* map = player->FindMap();
+        if (!map || !map->IsRaid() || !map->GetInstanceId())
+            return;
+        std::lock_guard<std::mutex> guard(eventLock);
+        events.push_back({ RaidEvent::ENTERED, map->GetId(), map->GetInstanceId(), 0, 0, {} });
+    }
+
+    void ProcessRaidEvents(uint32 diff)
+    {
+        std::vector<RaidEvent> list;
+        {
+            std::lock_guard<std::mutex> guard(eventLock);
+            list.swap(events);
+        }
+        for (RaidEvent const& event : list)
+        {
+            if (event.type == RaidEvent::INSTANCE_REMOVED)
+            {
+                pulls.erase(event.instance);
+                instances.erase(event.instance);
+                if (lockouts.erase(event.instance))
+                    CharacterDatabase.Execute("DELETE FROM `mod_playerbot_epgp_lockout` WHERE `instance` = {}", event.instance);
+                continue;
+            }
+            if (event.type == RaidEvent::ENTERED)
+            {
+                Instance& instance = instances[event.instance];
+                if (!instance.map)
+                {
+                    instance.map = event.map;
+                    instance.warnAt = Now() + WARN_DELAY;
+                }
+            }
+            else if (event.type == RaidEvent::PULL)
+                Pulled(event);
+            else if (Map* map = sMapMgr->FindMap(event.map, event.instance))
+                Killed(event, map);
+        }
+
+        static uint32 timer = 0;
+        timer += diff;
+        if (timer < IN_MILLISECONDS)
+            return;
+        timer = 0;
+        UpdatePulls();
+        PayTime();
+        for (auto& [id, instance] : instances)
+            if (instance.warnAt && Now() >= instance.warnAt)
+            {
+                instance.warnAt = 0;
+                Warn(id, instance);
+            }
+    }
+}
+
+void AddPlayerbotEPGPRaidScripts()
+{
+    new PlayerbotEPGP::RaidGlobalScript();
+    new PlayerbotEPGP::RaidUnitScript();
+}
