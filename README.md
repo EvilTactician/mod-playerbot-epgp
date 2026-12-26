@@ -1,13 +1,18 @@
-# mod-playerbot-epgp 0.1.1-alpha
+# mod-playerbot-epgp 0.1.2-alpha
 
 <div align="center">
 
 ![Interface Version](https://img.shields.io/badge/Interface-30300-blue)
 ![WoW Version](https://img.shields.io/badge/WoW-3.3.5a-orange)
-[![Version](https://img.shields.io/badge/Version-0.1.1--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
+[![Version](https://img.shields.io/badge/Version-0.1.2--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 </div>
+
+> [!NOTE]
+> This module is in early alpha, work in progress and needs proper testing on my server before I'd
+> recommend anyone else install it. It won't be long before it's in a ready state, so please hold
+> off using it and just track it or star it in the mean time. Once it is v1.0 or higher, use it.
 
 EPGP loot for guild raids on [AzerothCore](https://www.azerothcore.org) (WotLK 3.3.5a) with
 [mod-playerbots](https://github.com/mod-playerbots/mod-playerbots). Everyone in the raid, players,

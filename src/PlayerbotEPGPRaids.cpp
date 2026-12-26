@@ -82,6 +82,7 @@ namespace PlayerbotEPGP
         {
             { 12435, { 12557 } },                               // Razorgore: Grethok the Controller
             { 11583, { 10162 } },                               // Nefarian: Lord Victor Nefarius
+            { 14509, { 11347, 11348 } },                        // Thekal: his zealots
             { 15083, { 15082, 15084, 15085 } },                 // Edge of Madness
             { 15341, { 15391, 15392, 15389, 15390, 15386, 15388, 15385 } },     // Rajaxx: his officers' waves
             { 15544, { 15511, 15543 } },                        // Silithid Royalty
@@ -95,7 +96,6 @@ namespace PlayerbotEPGP
             { 18831, { 18832, 18834, 18835, 18836 } },          // High King Maulgar
             { 17257, { 17256 } },                               // Magtheridon: his channelers
             { 19622, { 20060, 20062, 20063, 20064 } },          // Kael'thas: his advisors
-            { 22841, { 23421 } },                               // Shade of Akama: its channelers
             { 23420, { 23418 } },                               // Reliquary of Souls: Essence of Suffering
             { 23426, { 22949, 22950, 22951, 22952 } },          // The Illidari Council
             { 24892, { 24850 } },                               // Kalecgos
@@ -115,10 +115,12 @@ namespace PlayerbotEPGP
             { 37970, { 37972, 37973 } },                        // Blood Prince Council
         };
 
-        // Fights without a boss to engage: the instance script says when they start and end.
+        // Fights in which nothing the raid is credited for enters combat at the start: the instance script says when
+        // they start and end. By the script's boss number, and the credit as above.
         struct StateFight { uint32 map, state, credit; };
         std::vector<StateFight> const STATE_FIGHTS =
         {
+            { 564, 2, 22841 },                                  // Shade of Akama
             { 631, 2, 72959 },                                  // Icecrown Gunship Battle
             { 631, 10, 72706 },                                 // Valithria Dreamwalker
         };
@@ -341,6 +343,14 @@ namespace PlayerbotEPGP
                 EncounterName(pull.encounter), config.epAttempt, lockout.attempts, config.attemptsPerBoss));
         }
 
+        bool ScriptInProgress(Map* map)
+        {
+            InstanceMap* instance = dynamic_cast<InstanceMap*>(map);
+            InstanceScript* script = instance ? instance->GetInstanceScript() : nullptr;
+            // Its own answer, not an override's: the Vault of Archavon's also covers Wintergrasp.
+            return script && script->InstanceScript::IsEncounterInProgress();
+        }
+
         void UpdatePulls()
         {
             for (auto itr = pulls.begin(); itr != pulls.end();)
@@ -355,17 +365,21 @@ namespace PlayerbotEPGP
 
                 if (!pull.end)
                 {
-                    std::size_t dead = 0, fighting = 0;
+                    std::size_t dead = 0, fighting = 0, standing = 0;
                     std::vector<Player*> const raiders = GetRaiders(map);
                     for (Player* player : raiders)
                     {
                         dead += player->IsAlive() ? 0 : 1;
+                        standing += player->IsAlive() && player->GetMap() == map ? 1 : 0;
                         fighting += player->IsAlive() && player->IsInCombat() && player->GetMap() == map ? 1 : 0;
                     }
                     pull.raiders = std::max(pull.raiders, raiders.size());
                     pull.dead = std::max(pull.dead, dead);
                     Creature* boss = map->GetCreature(pull.boss);
-                    if (!pull.byState && (!fighting || (boss && boss->IsAlive() && !boss->IsInCombat())))
+                    // A boss may leave combat between phases and a raid may sit in vehicles, so the instance script counts
+                    // too. A script that forgets to reset doesn't matter: with nobody left standing it's over.
+                    bool const going = pull.byState || ScriptInProgress(map) || (boss && boss->IsAlive() ? boss->IsInCombat() : fighting > 0);
+                    if (!standing || !going)
                         pull.end = Now();
                 }
                 else if (Now() >= pull.end + VERDICT_DELAY)
@@ -453,7 +467,7 @@ namespace PlayerbotEPGP
                     if (!list)
                         return;
                     for (DungeonEncounter const* e : *list)
-                        if (e->creditType == ENCOUNTER_CREDIT_CAST_SPELL && e->creditEntry == fight.credit)
+                        if (e->creditEntry == fight.credit)
                         {
                             std::lock_guard<std::mutex> guard(eventLock);
                             events.push_back({ newState == IN_PROGRESS ? RaidEvent::STATE_START : RaidEvent::STATE_END, map->GetId(),
