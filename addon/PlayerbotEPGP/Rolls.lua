@@ -165,7 +165,7 @@ local function footer(roll)
 	elseif roll.decided then
 		return "Nobody wanted it."
 	elseif roll.approval then
-		return roll.approver == me() and "Everyone has chosen. Waiting for you to approve."
+		return roll.approver == me() and (roll.queued and "Everyone has chosen. Next in line for you to approve." or "Everyone has chosen. Waiting for you to approve.")
 			or string.format("Everyone has chosen. Waiting for %s to approve.", decider(roll.approver))
 	end
 	return stillChoosing(roll)
@@ -417,9 +417,16 @@ end
 
 refreshApproval = function()
 	local id
+	local inLine = 0
 	for _, other in ipairs(order) do
 		local roll = rolls[other]
-		if not id and roll.approval and not roll.decided and roll.approver == me() and roll.canDecide then id = other end
+		if roll.approval and not roll.decided and roll.approver == me() and roll.canDecide then
+			if roll.queued then
+				inLine = inLine + 1
+			else
+				id = id or other
+			end
+		end
 	end
 	if not id then
 		if approval then approval:Hide() end
@@ -453,8 +460,9 @@ refreshApproval = function()
 	local left = math.max(0, math.floor(roll.ends - GetTime()))
 	f.note:ClearAllPoints()
 	f.note:SetPoint("TOPLEFT", f.wants, "BOTTOMLEFT", 0, -12 - #roll.bids * 18)
-	f.note:SetText(string.format("Waiting for your decision. After %d:%02d it goes to %s, who has the highest priority.",
-		math.floor(left / 60), left % 60, first or "nobody"))
+	f.note:SetText(string.format("Waiting for your decision. After %d:%02d it goes to %s, who has the highest priority.%s",
+		math.floor(left / 60), left % 60, first or "nobody",
+		inLine > 0 and string.format("\n|cffffd100%d more %s after this one, each with its own time.|r", inLine, inLine == 1 and "item" or "items") or ""))
 	f.give:SetText("Give to " .. (f.chosen or ""))
 	f:SetHeight(42 + 36 + 10 + 12 + 12 + #roll.bids * 18 + f.note:GetStringHeight() + 14 + 24 + 14)
 	if not f:IsShown() then
@@ -479,8 +487,10 @@ function EPGP.handlers.ROLL(message)
 	end
 	roll.item, roll.cost, roll.offspec = tonumber(item), tonumber(cost), tonumber(offspec)
 	roll.usable, roll.pr, roll.effective = usable ~= "0", tonumber(pr) or 0, tonumber(effective) or 0
-	roll.approval, roll.approver, roll.canDecide = state == "A", approver, can == "1"
-	roll.ends = GetTime() + (tonumber(left) or 0)
+	roll.approval, roll.approver, roll.canDecide = state ~= "O", approver, can == "1"
+	-- In line behind the item being decided: its time hasn't started.
+	roll.queued = state == "Q"
+	roll.ends = roll.queued and math.huge or GetTime() + (tonumber(left) or 0)
 	roll.waiting, roll.names = tonumber(waiting) or 0, {}
 	for name in names:gmatch("[^,]+") do roll.names[#roll.names + 1] = name end
 	incoming[id] = {}

@@ -31,6 +31,7 @@
 #include "StringFormat.h"
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <mutex>
 #include <set>
 #include <unordered_set>
@@ -116,6 +117,25 @@ namespace PlayerbotEPGP
             { 37970, { 37972, 37973 } },                        // Blood Prince Council
         };
 
+        // Who to show for an encounter whose credit is a spell, an invisible creature or not the boss it's known for.
+        std::unordered_map<uint32, uint32> const MODELS =
+        {
+            { 59450, 16064 },                                   // The Four Horsemen: Thane Korth'azz
+            { 22520, 16816 },                                   // Chess: Echo of Medivh
+            { 23426, 22949 },                                   // The Illidari Council: Gathios the Shatterer
+            { 24892, 24850 },                                   // Kalecgos, not Sathrovarr
+            { 25840, 25741 },                                   // M'uru, not Entropius
+            { 65195, 32867 },                                   // The Iron Council: Steelbreaker
+            { 64899, 32845 },                                   // Hodir
+            { 64985, 32865 },                                   // Thorim
+            { 65074, 32906 },                                   // Freya
+            { 33432, 33350 },                                   // Mimiron, not his tank
+            { 65184, 32871 },                                   // Algalon
+            { 72959, 36948 },                                   // Icecrown Gunship Battle: Muradin Bronzebeard
+            { 72706, 36789 },                                   // Valithria Dreamwalker
+            { 68184, 34467 },                                   // Faction Champions: Alyssia Moonstalker
+        };
+
         // Fights in which nothing the raid is credited for enters combat at the start: the instance script says when
         // they start and end. By the script's boss number, and the credit as above.
         struct StateFight { uint32 map, state, credit; };
@@ -143,6 +163,7 @@ namespace PlayerbotEPGP
         std::map<uint32, std::map<uint32, Lockout>> lockouts;       // instance -> encounter
 
         constexpr uint32 NO_STATE = 0xFFFFFFFF;
+        constexpr uint32 OBSIDIAN_SANCTUM = 615, SARTHARION = 28860;
 
         // A fight that's going on.
         struct Pull
@@ -158,8 +179,24 @@ namespace PlayerbotEPGP
             std::set<ObjectGuid> fighters;                          // the encounter's creatures that joined in
             bool credited = false;                                  // killed, with others of the encounter still fighting
             bool survived = false;                                  // someone was left standing at the end
+            uint32 guild = 0;                                       // whose raid it is, and who's in it: by the time
+            std::set<ObjectGuid> members;                           // it's judged they may have released
         };
-        std::unordered_map<uint32, Pull> pulls;                     // by instance
+        // By instance and encounter: a raid can have two bosses on it.
+        std::map<std::pair<uint32, uint32>, Pull> pulls;
+
+        // A priest's spirit form isn't standing any more.
+        bool Standing(Player const* player) { return player->IsAlive() && !player->HasSpiritOfRedemptionAura(); }
+
+        // The instance's only fight, if it's just the one.
+        Pull* OnlyPull(uint32 instance)
+        {
+            auto const first = pulls.lower_bound({ instance, 0 });
+            if (first == pulls.end() || first->first.first != instance)
+                return nullptr;
+            auto const second = std::next(first);
+            return second == pulls.end() || second->first.first != instance ? &first->second : nullptr;
+        }
 
         struct Instance
         {
@@ -222,23 +259,23 @@ namespace PlayerbotEPGP
             return itr != weights.end() ? itr->second : raid.weight;
         }
 
-        void Award(Map* map, RaidInfo const& raid, uint32 guildId, EffortType type, float amount)
+        void Award(std::vector<Player*> const& raiders, uint32 instance, RaidInfo const& raid, uint32 guildId, EffortType type, float amount)
         {
-            for (Player* player : GetRaiders(map))
+            for (Player* player : raiders)
             {
                 if (player->GetGuildId() != guildId)
                     continue;
                 Category const category = GetCategory(player);
                 int32 const ep = int32(std::lround(amount * GetConfig().multiplier[category]));
-                AddEffort(guildId, raid.expansion, player->GetGUID().GetCounter(), category, raid.map, map->GetInstanceId(), type, ep);
+                AddEffort(guildId, raid.expansion, player->GetGUID().GetCounter(), category, raid.map, instance, type, ep);
             }
         }
 
-        void Announce(Map* map, std::string const& text)
+        void Announce(std::vector<Player*> const& raiders, std::string const& text)
         {
             if (!GetConfig().announce)
                 return;
-            for (Player* player : GetRaiders(map))
+            for (Player* player : raiders)
                 if (!IsBot(player))
                     Tell(player, text);
         }
@@ -263,9 +300,7 @@ namespace PlayerbotEPGP
                 return;
 
             uint32 const key = RecordKey(*raid, encounter);
-            // Another boss may still be fighting: Sartharion's drakes are bosses too.
-            if (auto itr = pulls.find(event.instance); itr != pulls.end() && itr->second.encounter == event.encounter)
-                pulls.erase(itr);
+            pulls.erase({ event.instance, event.encounter });
             Instance& instance = instances[event.instance];
             instance.map = event.map;
             instance.lastActivity = Now();
@@ -278,6 +313,7 @@ namespace PlayerbotEPGP
             SaveLockout(event.instance, key, lockout);
 
             uint32 const guildId = GetRaidGuild(map);
+            LOG_INFO("module", "mod-playerbot-epgp: {} was killed, guild {}", instance.lastKill, guildId);
             if (!guildId)
                 return;
 
@@ -290,11 +326,12 @@ namespace PlayerbotEPGP
             SaveBoss(guildId, key);
 
             float const amount = GetConfig().epBoss * WeightOf(*raid) / 100.0f;
-            Award(map, *raid, guildId, EFFORT_BOSS, amount);
+            std::vector<Player*> const raiders = GetRaiders(map);
+            Award(raiders, event.instance, *raid, guildId, EFFORT_BOSS, amount);
             float const bonus = first ? amount * GetConfig().epFirstKillPercent / 100.0f : 0.0f;
             if (bonus > 0.0f)
-                Award(map, *raid, guildId, EFFORT_FIRST, bonus);
-            Announce(map, Acore::StringFormat("{}{}: {} EP for everyone in the raid{}.", instance.lastKill,
+                Award(raiders, event.instance, *raid, guildId, EFFORT_FIRST, bonus);
+            Announce(raiders, Acore::StringFormat("{}{}: {} EP for everyone in the raid{}.", instance.lastKill,
                 first ? ", the guild's first kill" : "", std::lround(amount + bonus),
                 GetConfig().multiplier[CATEGORY_ALTBOT] != 1.0f || GetConfig().multiplier[CATEGORY_RANDOM] != 1.0f ? " (less for bots)" : ""));
         }
@@ -338,57 +375,61 @@ namespace PlayerbotEPGP
         // fail to come: three of the four at the Edge of Madness have none, and Akama himself kills his shade.
         void StateChanged(RaidEvent const& event, Map* map)
         {
-            auto itr = pulls.find(event.instance);
             if (event.value == IN_PROGRESS)
             {
                 Instance& instance = instances[event.instance];
                 instance.state = event.state;
                 instance.stateTime = Now();
-                if (itr != pulls.end() && itr->second.state == NO_STATE)
-                    itr->second.state = event.state;
+                if (Pull* pull = OnlyPull(event.instance); pull && pull->state == NO_STATE)
+                    pull->state = event.state;
                 return;
             }
-            if (event.value != DONE || itr == pulls.end())
-                return;
-            Pull const& pull = itr->second;
-            if (pull.state != event.state && (pull.state != NO_STATE || FightersLeft(pull, map)))
+            if (event.value != DONE)
                 return;
             // The script refuses DONE while others of the encounter live.
             if (InstanceScript* script = ScriptOf(map); script && script->GetBossState(event.state) != DONE)
                 return;
-            RaidEvent const kill{ RaidEvent::KILL, pull.map, event.instance, pull.difficulty, pull.encounter, {} };
+            Pull const* found = nullptr;
+            for (auto itr = pulls.lower_bound({ event.instance, 0 }); itr != pulls.end() && itr->first.first == event.instance; ++itr)
+                if (itr->second.state == event.state)
+                    found = &itr->second;
+            if (!found)
+                if (Pull const* pull = OnlyPull(event.instance); pull && pull->state == NO_STATE && !FightersLeft(*pull, map))
+                    found = pull;
+            if (!found)
+                return;
+            RaidEvent const kill{ RaidEvent::KILL, found->map, event.instance, found->difficulty, found->encounter, {} };
             Killed(kill, map);
         }
+
+        void Judge(uint32 instance, Pull const& pull, Map* map);
 
         void Pulled(RaidEvent const& event, Map* map)
         {
             Instance& instance = instances[event.instance];
             instance.map = event.map;
             instance.lastActivity = Now();
-            auto itr = pulls.find(event.instance);
+            auto itr = pulls.find({ event.instance, event.encounter });
             if (itr != pulls.end())
             {
-                if (!itr->second.end)
+                Pull& pull = itr->second;
+                if (!pull.end || Now() <= pull.end + VERDICT_DELAY)
                 {
-                    if (itr->second.encounter == event.encounter)
-                    {
-                        if (event.boss)
-                            itr->second.fighters.insert(event.boss);
-                        return;     // still in the same fight
-                    }
-                    if (itr->second.byState || !map || FightersLeft(itr->second, map))
-                        return;     // someone else's boss joined in
-                }
-                else if (itr->second.encounter == event.encounter && Now() <= itr->second.end + VERDICT_DELAY)
-                {
-                    // Its next phase, a moment after the last one.
-                    itr->second.end = 0;
-                    itr->second.boss = event.boss;
+                    // Still the same fight, or its next phase a moment after the last one.
+                    if (pull.end)
+                        pull.boss = event.boss;
+                    pull.end = 0;
                     if (event.boss)
-                        itr->second.fighters.insert(event.boss);
+                        pull.fighters.insert(event.boss);
                     return;
                 }
+                // The last try is over but not judged yet.
+                Pull const ended = pull;
+                pulls.erase(itr);
+                if (map)
+                    Judge(event.instance, ended, map);
             }
+
             Pull pull;
             pull.byState = event.type == RaidEvent::STATE_START;
             pull.map = event.map;
@@ -398,54 +439,101 @@ namespace PlayerbotEPGP
             pull.start = Now();
             if (event.boss)
                 pull.fighters.insert(event.boss);
+            // Sartharion's drakes are bosses of their own, but in his fight they're part of it.
+            if (pull.map == OBSIDIAN_SANCTUM && CreditOf(pull) != SARTHARION)
+                for (auto const& [key, other] : pulls)
+                    if (key.first == event.instance && !other.end && CreditOf(other) == SARTHARION)
+                        return;
             // The script may have called it before the creature entered combat.
             InstanceScript* script = map ? ScriptOf(map) : nullptr;
             if (instance.state != NO_STATE && (script ? script->GetBossState(instance.state) == IN_PROGRESS : Now() <= instance.stateTime + VERDICT_DELAY))
-                pull.state = instance.state;
-            pulls[event.instance] = pull;
+            {
+                bool taken = false;
+                for (auto const& [key, other] : pulls)
+                    taken |= key.first == event.instance && other.state == instance.state;
+                if (!taken)
+                    pull.state = instance.state;
+            }
+            LOG_INFO("module", "mod-playerbot-epgp: {} was pulled", EncounterName(pull.encounter));
+            pulls[{ event.instance, event.encounter }] = std::move(pull);
         }
 
         // The fight ended without a kill. A serious wipe on a boss the guild hasn't killed pays a little EP.
-        void Wiped(uint32 instanceId, Pull const& pull, Map* map)
+        // Returns what came of it, for the log.
+        std::string Wiped(uint32 instanceId, Pull const& pull)
         {
             Config const& config = GetConfig();
             RaidInfo const* raid = FindRaid(pull.map, pull.difficulty);
             DungeonEncounterEntry const* encounter = sDungeonEncounterStore.LookupEntry(pull.encounter);
-            if (!raid || !encounter || pull.end - pull.start < config.attemptSeconds || pull.dead * 2 < pull.raiders)
-                return;
-            uint32 const guildId = GetRaidGuild(map);
-            if (!guildId)
-                return;
+            if (!raid || !encounter)
+                return "not a raid boss";
+            if (pull.end - pull.start < config.attemptSeconds)
+                return Acore::StringFormat("too short to count, it takes {} seconds", config.attemptSeconds);
+            if (pull.dead * 2 < pull.raiders)
+                return "not enough dead to count, it takes half the raid";
+            if (!pull.guild)
+                return Acore::StringFormat("not a guild raid, it takes {} members", config.minGuildMembers);
             uint32 const key = RecordKey(*raid, encounter);
-            BossRecord& record = GetGuildData(guildId).bosses[key];
+            BossRecord& record = GetGuildData(pull.guild).bosses[key];
             if (record.kills)
-                return;
+                return "the guild has killed it before";
             ++record.attempts;
-            SaveBoss(guildId, key);
+            SaveBoss(pull.guild, key);
 
             Lockout& lockout = lockouts[instanceId][key];
             if (!config.epAttempt || lockout.attempts >= config.attemptsPerBoss)
-                return;
+                return Acore::StringFormat("attempt {}, without EP", record.attempts);
             ++lockout.attempts;
             SaveLockout(instanceId, key, lockout);
-            Award(map, *raid, guildId, EFFORT_ATTEMPT, float(config.epAttempt));
-            Announce(map, Acore::StringFormat("Attempt {} on {}: {} EP ({} of {} attempts that give EP this lockout).", record.attempts,
+            std::vector<Player*> raiders;
+            for (ObjectGuid guid : pull.members)
+                if (Player* player = ObjectAccessor::FindPlayer(guid))
+                    raiders.push_back(player);
+            Award(raiders, instanceId, *raid, pull.guild, EFFORT_ATTEMPT, float(config.epAttempt));
+            Announce(raiders, Acore::StringFormat("Attempt {} on {}: {} EP ({} of {} attempts that give EP this lockout).", record.attempts,
                 EncounterName(pull.encounter), config.epAttempt, lockout.attempts, config.attemptsPerBoss));
+            return Acore::StringFormat("attempt {}", record.attempts);
         }
 
-        bool ScriptInProgress(Map* map)
+        // Once it's certain the fight won't go on.
+        void Judge(uint32 instance, Pull const& pull, Map* map)
+        {
+            Creature* boss = map->GetCreature(pull.boss);
+            std::string verdict;
+            if (pull.survived && pull.credited)
+            {
+                Killed({ RaidEvent::KILL, pull.map, instance, pull.difficulty, pull.encounter, {} }, map);
+                verdict = "a kill";
+            }
+            // A boss that died without credit, to a GM's .die say, didn't beat the raid.
+            else if (pull.survived && boss && !boss->IsAlive() && boss->GetEntry() == CreditOf(pull))
+                verdict = "the boss died without credit";
+            else
+                verdict = Wiped(instance, pull);
+            LOG_INFO("module", "mod-playerbot-epgp: {} ended after {} seconds with {} of {} dead, guild {}: {}", EncounterName(pull.encounter),
+                pull.end - pull.start, pull.dead, pull.raiders, pull.guild, verdict);
+        }
+
+        // Whether the instance script says the fight goes on.
+        bool ScriptInProgress(Pull const& pull, uint32 instance, Map* map)
         {
             InstanceScript* script = ScriptOf(map);
+            if (!script)
+                return false;
+            if (pull.state != NO_STATE)
+                return script->GetBossState(pull.state) == IN_PROGRESS;
             // Its own answer, not an override's: the Vault of Archavon's also covers Wintergrasp.
-            return script && script->InstanceScript::IsEncounterInProgress();
+            return OnlyPull(instance) && script->InstanceScript::IsEncounterInProgress();
         }
 
         void UpdatePulls()
         {
+            std::vector<std::pair<uint32, Pull>> over;
             for (auto itr = pulls.begin(); itr != pulls.end();)
             {
                 Pull& pull = itr->second;
-                Map* map = sMapMgr->FindMap(pull.map, itr->first);
+                uint32 const instance = itr->first.first;
+                Map* map = sMapMgr->FindMap(pull.map, instance);
                 if (!map)
                 {
                     itr = pulls.erase(itr);
@@ -458,16 +546,21 @@ namespace PlayerbotEPGP
                     std::vector<Player*> const raiders = GetRaiders(map);
                     for (Player* player : raiders)
                     {
-                        dead += player->IsAlive() ? 0 : 1;
-                        standing += player->IsAlive() && player->GetMap() == map ? 1 : 0;
-                        fighting += player->IsAlive() && player->IsInCombat() && player->GetMap() == map ? 1 : 0;
+                        bool const up = Standing(player);
+                        dead += up ? 0 : 1;
+                        standing += up && player->GetMap() == map ? 1 : 0;
+                        fighting += up && player->IsInCombat() && player->GetMap() == map ? 1 : 0;
+                        pull.members.insert(player->GetGUID());
                     }
+                    if (uint32 const guild = GetRaidGuild(map))
+                        pull.guild = guild;
                     pull.raiders = std::max(pull.raiders, raiders.size());
                     pull.dead = std::max(pull.dead, dead);
                     Creature* boss = map->GetCreature(pull.boss);
                     // A boss may leave combat between phases and a raid may sit in vehicles, so the instance script counts
                     // too. A script that forgets to reset doesn't matter: with nobody left standing it's over.
-                    bool const going = pull.credited ? fighting > 0 : pull.byState || ScriptInProgress(map) || (boss && boss->IsAlive() ? boss->IsInCombat() : fighting > 0);
+                    bool const going = pull.credited ? fighting > 0 : pull.byState || ScriptInProgress(pull, instance, map) ||
+                        (boss && boss->IsAlive() ? boss->IsInCombat() : fighting > 0);
                     if (!standing || !going)
                     {
                         pull.end = Now();
@@ -476,19 +569,15 @@ namespace PlayerbotEPGP
                 }
                 else if (Now() >= pull.end + VERDICT_DELAY)
                 {
-                    Pull const ended = pull;
-                    uint32 const instance = itr->first;
+                    over.emplace_back(instance, std::move(pull));
                     itr = pulls.erase(itr);
-                    Creature* boss = map->GetCreature(ended.boss);
-                    if (ended.survived && ended.credited)
-                        Killed({ RaidEvent::KILL, ended.map, instance, ended.difficulty, ended.encounter, {} }, map);
-                    // A boss that died without credit, to a GM's .die say, didn't beat the raid.
-                    else if (!ended.survived || !boss || boss->IsAlive() || boss->GetEntry() != CreditOf(ended))
-                        Wiped(instance, ended, map);
                     continue;
                 }
                 ++itr;
             }
+            for (auto const& [instance, pull] : over)
+                if (Map* map = sMapMgr->FindMap(pull.map, instance))
+                    Judge(instance, pull, map);
         }
 
         void PayTime()
@@ -511,7 +600,7 @@ namespace PlayerbotEPGP
                 RaidInfo const* raid = map ? FindRaid(instance.map, uint8(map->GetDifficulty())) : nullptr;
                 uint32 const guildId = raid ? GetRaidGuild(map) : 0;
                 if (guildId)
-                    Award(map, *raid, guildId, EFFORT_TIME, float(config.epTime));
+                    Award(GetRaiders(map), id, *raid, guildId, EFFORT_TIME, float(config.epTime));
             }
         }
 
@@ -700,7 +789,8 @@ namespace PlayerbotEPGP
             if (std::any_of(bosses.begin(), bosses.end(), [&](BossInfo const& b) { return b.key == info.key; }))
                 continue;
             info.index = e->dbcEntry->encounterIndex;
-            info.creature = e->creditType == ENCOUNTER_CREDIT_KILL_CREATURE ? e->creditEntry : 0;
+            auto const model = MODELS.find(e->creditEntry);
+            info.creature = model != MODELS.end() ? model->second : e->creditType == ENCOUNTER_CREDIT_KILL_CREATURE ? e->creditEntry : 0;
             char const* name = e->dbcEntry->encounterName[locale];
             info.name = name && *name ? name : EncounterName(e->dbcEntry->id);
             bosses.push_back(info);
@@ -712,10 +802,23 @@ namespace PlayerbotEPGP
     uint32 GetRaidGuild(Map const* map)
     {
         std::unordered_map<uint32, uint32> count;
+        std::unordered_set<Group*> groups;
+        std::unordered_set<Player*> inside;
         for (auto itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
             if (Player* player = itr->GetSource())
+            {
+                inside.insert(player);
                 if (player->GetGuildId())
                     ++count[player->GetGuildId()];
+                if (Group* group = player->GetGroup())
+                    groups.insert(group);
+            }
+        // Whoever died and released is outside, but still in the raid.
+        for (Group* group : groups)
+            for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+                if (Player* member = ref->GetSource())
+                    if (!member->IsAlive() && !inside.contains(member) && member->GetGuildId())
+                        ++count[member->GetGuildId()];
         uint32 best = 0, most = 0;
         for (auto const& [guild, members] : count)
             if (members > most || (members == most && guild < best))
@@ -804,7 +907,7 @@ namespace PlayerbotEPGP
         {
             if (event.type == RaidEvent::INSTANCE_REMOVED)
             {
-                pulls.erase(event.instance);
+                pulls.erase(pulls.lower_bound({ event.instance, 0 }), pulls.lower_bound({ event.instance + 1, 0 }));
                 instances.erase(event.instance);
                 if (lockouts.erase(event.instance))
                     CharacterDatabase.Execute("DELETE FROM `mod_playerbot_epgp_lockout` WHERE `instance` = {}", event.instance);
@@ -823,13 +926,13 @@ namespace PlayerbotEPGP
                 Pulled(event, sMapMgr->FindMap(event.map, event.instance));
             else if (event.type == RaidEvent::STATE_END)
             {
-                auto itr = pulls.find(event.instance);
+                auto itr = pulls.find({ event.instance, event.encounter });
                 if (itr != pulls.end() && itr->second.byState && !itr->second.end)
                     itr->second.end = Now();
             }
             else if (Map* map = sMapMgr->FindMap(event.map, event.instance))
             {
-                auto itr = pulls.find(event.instance);
+                auto itr = pulls.find({ event.instance, event.encounter });
                 if (event.type == RaidEvent::STATE)
                     StateChanged(event, map);
                 else if (itr != pulls.end() && CreditedTooEarly(itr->second, event, map))

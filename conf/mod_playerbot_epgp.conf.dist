@@ -120,7 +120,8 @@ PlayerbotEPGP.WeeklyDecay = 0
 #        Default:     1
 #
 #    PlayerbotEPGP.Loot.ApprovalSeconds
-#        Description: Seconds the raid leader has. After that the highest priority gets the item.
+#        Description: Seconds the raid leader has per item: they come up one at a time. After that the
+#                     highest priority gets the item.
 #        Default:     120
 #
 #    PlayerbotEPGP.Loot.LogSize

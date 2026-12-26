@@ -25,6 +25,7 @@
 #include "ItemUsageValue.h"
 #include "Mail.h"
 #include "Map.h"
+#include "MapMgr.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "QueryResult.h"
@@ -72,7 +73,7 @@ namespace PlayerbotEPGP
             std::unordered_map<ObjectGuid, uint32> tieBreak;
             // Waiting for an officer.
             bool approval = false;
-            int64 approvalEnd = 0;
+            int64 approvalEnd = 0;                      // 0 = in line behind the item being decided
             ObjectGuid approver;
             // The bid list as last sent.
             std::size_t shown = 0;
@@ -93,6 +94,8 @@ namespace PlayerbotEPGP
         struct PlainRoll { uint32 group = 0, map = 0, instance = 0; int64 started = 0; bool timed = false; };
         std::map<ObjectGuid, PlainRoll> plainRolls;
         constexpr uint32 CORE_ROLL_SECONDS = 60;
+        constexpr uint32 CORPSE_SECONDS = 10 * MINUTE;
+        constexpr uint32 APPROVAL_HOLD_MS = 60 * IN_MILLISECONDS;
 
         int64 NowMs() { return int64(GameTime::GetGameTimeMS().count()); }
 
@@ -411,7 +414,7 @@ namespace PlayerbotEPGP
                         send(player);
         }
 
-        // ROLL:<id>:<item>:<random>:<O open / A approval>:<seconds left>:<cost>:<off-spec cost>:<1 = your class can use it>
+        // ROLL:<id>:<item>:<random>:<O open / A approval / Q in line for it>:<seconds left>:<cost>:<off-spec cost>:<1 = your class can use it>
         //     :<how many are choosing>:<some of their names>:<who decides>:<1 = you can>:<your priority>:<with bonus>
         // BID:<id>:<name>,<class>,<kind>,<guest>,<pr>,<with bonus>;...   BEND:<id>:<how many in all>
         void SendList(TrackedRoll& t, Group* group, Roll const* roll)
@@ -427,7 +430,7 @@ namespace PlayerbotEPGP
             for (std::size_t i = 0; i < bids.size() && i < BIDS_SENT; ++i)
                 rows.push_back(Acore::StringFormat("{},{},{},{},{:.2f},{:.2f}", NameOf(bids[i].guid), ClassOf(bids[i].guid),
                     uint32(bids[i].kind), bids[i].guest ? 1 : 0, bids[i].pr, bids[i].effective));
-            int64 const end = t.approval ? t.approvalEnd : t.started + int64(GetConfig().rollSeconds) * IN_MILLISECONDS;
+            int64 const end = t.approval ? t.approvalEnd ? t.approvalEnd : NowMs() + int64(GetConfig().approvalSeconds) * IN_MILLISECONDS : t.started + int64(GetConfig().rollSeconds) * IN_MILLISECONDS;
             uint32 const left = uint32(std::max<int64>(0, end - NowMs()) / IN_MILLISECONDS);
             Player* approver = t.approver ? ObjectAccessor::FindPlayer(t.approver) : nullptr;
 
@@ -437,7 +440,7 @@ namespace PlayerbotEPGP
                 bool const bis = IsBestInSlot(proto, player->getClass(), TreeOf(player), t.expansion);
                 Bid const mine = MakeBid(t, player, bis ? BID_BIS : BID_MAIN);
                 bool const guest = mine.guest;
-                SendAddon(player, Acore::StringFormat("ROLL:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{:.2f}:{:.2f}", t.id, t.item, t.random, t.approval ? "A" : "O",
+                SendAddon(player, Acore::StringFormat("ROLL:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{:.2f}:{:.2f}", t.id, t.item, t.random, t.approval ? t.approvalEnd ? "A" : "Q" : "O",
                     left, guest ? 0 : CostFor(player, proto, t.expansion, false), guest ? 0 : CostFor(player, proto, t.expansion, true),
                     CanUse(player, proto) ? 1 : 0, waiting.size(), names, approver ? approver->GetName() : "",
                     t.approval && player->GetGuildId() == t.guild && IsOfficer(player) ? 1 : 0, mine.pr, mine.effective));
@@ -469,16 +472,27 @@ namespace PlayerbotEPGP
         }
 
         // Keeps the core from ending the roll too early. A corpse has one timer for everything on it.
-        void ExtendTimer(Roll* roll, Player* anyone, uint32 ms)
+        // Nor does it disappear while that runs.
+        void ExtendTimer(Roll* roll, uint32 mapId, uint32 instance, uint32 ms)
         {
             Loot* loot = roll->getLoot();
-            if (!loot || !anyone)
+            Map* map = loot ? sMapMgr->FindMap(mapId, instance) : nullptr;
+            if (!map)
                 return;
             ObjectGuid const source = loot->sourceWorldObjectGUID;
-            if (Creature* creature = ObjectAccessor::GetCreature(*anyone, source))
+            if (Creature* creature = map->GetCreature(source))
                 creature->m_groupLootTimer = std::max(creature->m_groupLootTimer, ms);
-            else if (GameObject* go = ObjectAccessor::GetGameObject(*anyone, source))
+            else if (GameObject* go = map->GetGameObject(source))
                 go->m_groupLootTimer = std::max(go->m_groupLootTimer, ms);
+        }
+
+        // The officer decides on one item at a time, and each gets the full time.
+        bool SomethingBeingDecided(TrackedRoll const& t)
+        {
+            return std::any_of(rolls.begin(), rolls.end(), [&](auto const& other)
+            {
+                return other.second.id != t.id && other.second.approver == t.approver && other.second.approval && other.second.approvalEnd && !other.second.finishing;
+            });
         }
 
         void TellRaid(Group* group, std::string const& text)
@@ -551,9 +565,16 @@ namespace PlayerbotEPGP
             roll->totalPlayersRolling = uint8(roll->playerVote.size());
 
             LootItem* item = ItemOf(roll);
+            ObjectGuid const source = roll->getLoot() ? roll->getLoot()->sourceWorldObjectGUID : ObjectGuid::Empty;
             uint32 const had = player ? player->GetItemCount(t.item, true) : 0;
             t.finishing = true;
             group->CountTheRoll(group->GetRoll(itemGuid));      // deletes the roll
+            // Still on the corpse: after a long decision a lesser boss's would be gone the next moment.
+            if (item && !item->is_looted)
+                if (Map* map = sMapMgr->FindMap(t.map, t.instance))
+                    if (Creature* creature = map->GetCreature(source))
+                        if (creature->isDead() && creature->GetCorpseDelay() < CORPSE_SECONDS)
+                            creature->SetCorpseRemoveTime(CORPSE_SECONDS);
             if (!winner)
             {
                 if (item && keepFor && !item->is_looted)
@@ -633,16 +654,11 @@ namespace PlayerbotEPGP
             if (!t.timed)
             {
                 t.timed = true;
-                Player* there = nullptr;
                 for (ObjectGuid guid : t.eligible)
                     if (Player* player = ObjectAccessor::FindPlayer(guid))
-                    {
                         if (!IsBot(player) && !CanUse(player, sObjectMgr->GetItemTemplate(t.item)))
                             roll->DisallowNeed(guid);
-                        if (player->GetMapId() == t.map && player->GetInstanceId() == t.instance)
-                            there = player;
-                    }
-                ExtendTimer(roll, there, (GetConfig().rollSeconds + 15) * IN_MILLISECONDS);
+                ExtendTimer(roll, t.map, t.instance, (GetConfig().rollSeconds + 15) * IN_MILLISECONDS);
             }
             AskBots(t, roll, budget);
 
@@ -668,15 +684,23 @@ namespace PlayerbotEPGP
                 }
                 t.approval = true;
                 t.approver = approver->GetGUID();
-                t.approvalEnd = now + int64(GetConfig().approvalSeconds) * IN_MILLISECONDS;
                 t.resend = true;
-                ExtendTimer(roll, approver, (GetConfig().approvalSeconds + 15) * IN_MILLISECONDS);
-                if (!HasAddon(t.approver))
-                    Tell(approver, Acore::StringFormat("{}: {} has the highest priority and gets it in {} seconds. The PlayerbotEPGP addon lets you choose.",
-                        ItemLink(proto), NameOf(bids.front().guid), GetConfig().approvalSeconds));
             }
 
-            if (now >= t.approvalEnd || !ObjectAccessor::FindPlayer(t.approver))
+            // However many items are in line, their corpse and the core's timer wait.
+            ExtendTimer(roll, t.map, t.instance, APPROVAL_HOLD_MS);
+            Player* approver = ObjectAccessor::FindPlayer(t.approver);
+            if (!t.approvalEnd && approver && !SomethingBeingDecided(t))
+            {
+                t.approvalEnd = now + int64(GetConfig().approvalSeconds) * IN_MILLISECONDS;
+                t.resend = true;
+                std::vector<Bid> const bids = Bids(t, roll);
+                if (!HasAddon(t.approver) && !bids.empty())
+                    Tell(approver, Acore::StringFormat("{}: {} has the highest priority and gets it in {} seconds. The PlayerbotEPGP addon lets you choose.",
+                        ItemLink(sObjectMgr->GetItemTemplate(t.item)), NameOf(bids.front().guid), GetConfig().approvalSeconds));
+            }
+
+            if ((t.approvalEnd && now >= t.approvalEnd) || !approver)
             {
                 std::vector<Bid> const bids = Bids(t, roll);
                 Finish(t, group, roll, bids.empty() ? nullptr : &bids.front(), bids, ObjectGuid::Empty);
@@ -831,12 +855,7 @@ namespace PlayerbotEPGP
             if (!itr->second.timed)
             {
                 itr->second.timed = true;
-                Player* there = nullptr;
-                for (auto const& [guid, vote] : roll->playerVote)
-                    if (Player* player = ObjectAccessor::FindPlayer(guid))
-                        if (player->GetMapId() == itr->second.map && player->GetInstanceId() == itr->second.instance)
-                            there = player;
-                ExtendTimer(roll, there, GetConfig().rollSeconds * IN_MILLISECONDS);
+                ExtendTimer(roll, itr->second.map, itr->second.instance, GetConfig().rollSeconds * IN_MILLISECONDS);
             }
             ++itr;
         }
