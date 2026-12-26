@@ -80,6 +80,8 @@ namespace PlayerbotEPGP
             int64 lastSent = 0;
             bool resend = true;
             bool finishing = false;                     // the core is announcing our result
+            bool leftFor = false;                       // an officer keeps it to hand out
+            std::string keptFor;                        // nobody wanted it: who may take it
             bool timed = false;                         // the core's own timer is extended
             void const* stripped = nullptr;             // the packet Need was last taken out of
         };
@@ -558,7 +560,70 @@ namespace PlayerbotEPGP
                     other.resend |= other.botBids.erase(bot) != 0;
         }
 
-        // winner null = nobody. keepFor: who may take an item nobody got, empty = everyone.
+        // Still on the corpse: after a long decision a lesser boss's would be gone the next moment.
+        void KeepCorpse(Map* map, ObjectGuid source)
+        {
+            if (Creature* creature = map->GetCreature(source))
+                if (creature->isDead() && creature->GetCorpseDelay() < CORPSE_SECONDS)
+                    creature->SetCorpseRemoveTime(CORPSE_SECONDS);
+        }
+
+        // An epic everyone passed on is kept for the raid leader, or for an officer when the leader is a bot or not
+        // around, so the bots don't pick it up. The core is telling everyone and opens it to all right after.
+        void KeepUnwanted(Player* player, ObjectGuid itemGuid)
+        {
+            Group* group = player->GetGroup();
+            Map* map = player->FindMap();
+            if (!group || !map)
+                return;
+            TrackedRoll* t = nullptr;
+            {
+                std::lock_guard<std::mutex> guard(rollLock);
+                auto itr = rolls.find(itemGuid);
+                if (itr != rolls.end())
+                    t = &itr->second;
+                else if (!plainRolls.contains(itemGuid))
+                    return;
+            }
+            if (t && t->leftFor)
+                return;
+            Roll* roll = FindRoll(group, itemGuid);
+            LootItem* item = roll && roll->isValid() ? ItemOf(roll) : nullptr;
+            ItemTemplate const* proto = item ? sObjectMgr->GetItemTemplate(item->itemid) : nullptr;
+            // Everyone in the raid gets the same packet: the first one settles it.
+            if (!proto || proto->Quality < ITEM_QUALITY_EPIC || item->is_looted || item->rollWinnerGUID)
+                return;
+            ObjectGuid const source = roll->getLoot()->sourceWorldObjectGUID;
+            Creature* creature = map->GetCreature(source);
+            if (!creature && !map->GetGameObject(source))
+                return;     // told someone on another map first
+
+            auto suits = [&](Player* other)
+            {
+                return other && !IsBot(other) && other->FindMap() == map && item->GetAllowedLooters().contains(other->GetGUID()) &&
+                    item->AllowedForPlayer(other, source);
+            };
+            Player* keeper = ObjectAccessor::FindPlayer(group->GetLeaderGUID());
+            bool const leader = suits(keeper);
+            if (!leader)
+            {
+                keeper = nullptr;
+                uint32 const guildId = GetRaidGuild(map);
+                for (GroupReference* ref = group->GetFirstMember(); ref && !keeper; ref = ref->next())
+                    if (Player* other = ref->GetSource(); suits(other) && other->GetGuildId() == guildId && IsOfficer(other))
+                        keeper = other;
+            }
+            if (!keeper)
+                return;
+            item->rollWinnerGUID = keeper->GetGUID();
+            KeepCorpse(map, source);
+            if (t)
+                t->keptFor = keeper->GetName();
+            TellRaid(group, Acore::StringFormat("Nobody wanted {}. Only {}{} can loot it now, for no GP.",
+                ItemLink(proto), keeper->GetName(), leader ? ", the raid leader," : ""));
+        }
+
+        // winner null = nobody. keepFor: who may take an item nobody got, empty = the raid leader.
         void Finish(TrackedRoll& t, Group* group, Roll* roll, Bid const* winner, std::vector<Bid> const& bids, ObjectGuid keepFor)
         {
             ItemTemplate const* proto = sObjectMgr->GetItemTemplate(t.item);
@@ -587,18 +652,16 @@ namespace PlayerbotEPGP
             ObjectGuid const source = roll->getLoot() ? roll->getLoot()->sourceWorldObjectGUID : ObjectGuid::Empty;
             uint32 const had = player ? player->GetItemCount(t.item, true) : 0;
             t.finishing = true;
+            t.leftFor = bool(keepFor);
             group->CountTheRoll(group->GetRoll(itemGuid));      // deletes the roll
-            // Still on the corpse: after a long decision a lesser boss's would be gone the next moment.
             if (item && !item->is_looted)
                 if (Map* map = sMapMgr->FindMap(t.map, t.instance))
-                    if (Creature* creature = map->GetCreature(source))
-                        if (creature->isDead() && creature->GetCorpseDelay() < CORPSE_SECONDS)
-                            creature->SetCorpseRemoveTime(CORPSE_SECONDS);
+                    KeepCorpse(map, source);
             if (!winner)
             {
                 if (item && keepFor && !item->is_looted)
                     item->rollWinnerGUID = keepFor;
-                ForAddonPlayers(group, [&](Player* p) { SendAddon(p, Acore::StringFormat("WON:{}:{}:::::", t.id, t.item)); });
+                ForAddonPlayers(group, [&](Player* p) { SendAddon(p, Acore::StringFormat("WON:{}:{}::::::{}", t.id, t.item, t.keptFor)); });
                 return;
             }
 
@@ -825,6 +888,11 @@ namespace PlayerbotEPGP
                 {
                     if (Enabled && session->GetPlayer())
                         OnStartRoll(session->GetPlayer(), const_cast<WorldPacket&>(packet));
+                }
+                else if (packet.GetOpcode() == SMSG_LOOT_ALL_PASSED)
+                {
+                    if (Enabled && session->GetPlayer() && packet.size() >= 8)
+                        KeepUnwanted(session->GetPlayer(), ObjectGuid(packet.read<uint64>(0)));
                 }
                 else if (packet.GetOpcode() == SMSG_LOOT_ROLL && rollCount)
                 {

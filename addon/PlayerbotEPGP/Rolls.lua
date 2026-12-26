@@ -166,7 +166,7 @@ local function footer(roll)
 	if roll.winner then
 		return string.format("|cffffd100%s wins it|r%s.", roll.winner, (roll.gp or 0) > 0 and (" for " .. roll.gp .. " GP") or "")
 	elseif roll.decided then
-		return "Nobody wanted it."
+		return roll.keeper and string.format("Nobody wanted it. Kept for %s.", decider(roll.keeper)) or "Nobody wanted it."
 	elseif roll.approval then
 		return roll.approver == me() and (roll.queued and "Everyone has chosen. Next in line for you to approve." or "Everyone has chosen. Waiting for you to approve.")
 			or string.format("Everyone has chosen. Waiting for %s to approve.", decider(roll.approver))
@@ -531,12 +531,13 @@ function EPGP.handlers.BEND(message)
 end
 
 function EPGP.handlers.WON(message)
-	local id, _, winner, _, gp = strsplit(":", message)
+	local id, _, winner, _, gp, _, _, keeper = strsplit(":", message)
 	local roll = rolls[tonumber(id)]
 	if not roll then return end
 	roll.decided = GetTime()
 	roll.winner = winner ~= "" and winner or nil
 	roll.gp = tonumber(gp)
+	roll.keeper = keeper and keeper ~= "" and keeper or nil
 	roll.waiting = 0
 	refresh()
 	refreshApproval()

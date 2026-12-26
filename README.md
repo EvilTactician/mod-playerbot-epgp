@@ -1,10 +1,10 @@
-# mod-playerbot-epgp 0.1.9-alpha
+# mod-playerbot-epgp 0.1.10-alpha
 
 <div align="center">
 
 ![Interface Version](https://img.shields.io/badge/Interface-30300-blue)
 ![WoW Version](https://img.shields.io/badge/WoW-3.3.5a-orange)
-[![Version](https://img.shields.io/badge/Version-0.1.9--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
+[![Version](https://img.shields.io/badge/Version-0.1.10--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 </div>
@@ -37,6 +37,7 @@ they win. A contested item goes to the highest priority: EP divided by GP.
 - **Best in slot counts for more**: +50% priority on an item from the bidder's best in slot list for the
   end of that expansion.
 - **The raid leader approves legendaries** (or every epic, or nothing), after seeing who wants them.
+- **An epic everyone passes on is kept for the raid leader**, for no GP, to trade to whoever has a use for it.
 - **Bots from outside the guild** can fill a raid. They only win what no member wants, and have no points.
 - **Each expansion has its own points**, starting from zero.
 - **A won item doesn't get lost to full bags**: when the core mails it to a bot, the module puts it in the
