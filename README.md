@@ -1,10 +1,10 @@
-# mod-playerbot-epgp 0.1.2-alpha
+# mod-playerbot-epgp 0.1.3-alpha
 
 <div align="center">
 
 ![Interface Version](https://img.shields.io/badge/Interface-30300-blue)
 ![WoW Version](https://img.shields.io/badge/WoW-3.3.5a-orange)
-[![Version](https://img.shields.io/badge/Version-0.1.2--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
+[![Version](https://img.shields.io/badge/Version-0.1.3--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 </div>
@@ -29,6 +29,7 @@ they win. A contested item goes to the highest priority: EP divided by GP.
 - **Epics and tier tokens cost GP**, by item level and slot. Blue and green items roll as usual.
 - **You bid with the game's own roll window**: Need is main spec, Greed is off-spec, for 25% of the price
   and only when nobody wants the item for their main spec.
+  There are two minutes to choose, and Need is only for items your class can use.
 - **Bots bid by what they would wear.** The module asks playerbots whether the item is an upgrade and
   checks that its stats suit the bot's role. Playerbots' own need and greed settings don't matter here,
   and keep working as they are everywhere else.

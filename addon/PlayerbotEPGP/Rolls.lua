@@ -26,9 +26,21 @@ local refresh, refreshApproval
 
 local function me() return UnitName("player") end
 
+-- An item this client hasn't seen is asked from the server; the windows fill in once it's there.
+local probe, missing
+local asked = {}
 local function itemText(item)
 	local name, link, quality, _, _, _, _, _, _, texture = GetItemInfo(item)
-	return name or ("Item " .. item), quality or 4, texture or "Interface\\Icons\\INV_Misc_QuestionMark", link
+	if not name then
+		missing = true
+		if not asked[item] then
+			asked[item] = true
+			probe = probe or CreateFrame("GameTooltip", "PlayerbotEPGPItemProbe", UIParent, "GameTooltipTemplate")
+			probe:SetOwner(UIParent, "ANCHOR_NONE")
+			probe:SetHyperlink("item:" .. item)
+		end
+	end
+	return name or "...", quality or 4, texture or GetItemIcon(item) or "Interface\\Icons\\INV_Misc_QuestionMark", link
 end
 
 -- For other roll trackers: whether the bids on this item are listed here.
@@ -175,7 +187,8 @@ local function fillCard(card, roll)
 		if open then cost = cost .. string.format(" |cff999999(%d off-spec)|r", roll.offspec) end
 	end
 	card.cost:SetText(cost)
-	card.place:SetText(open and string.format("Need would put you |cffffd100%s|r", place(roll.place)) or "")
+	card.place:SetText(open and (roll.place == 0 and "|cffff4040Your class can't use it|r"
+		or string.format("Need would put you |cffffd100%s|r", place(roll.place))) or "")
 
 	local y = PAD + ICON + 6 + (open and ROW_H or 0)
 	local shown = math.min(#roll.bids, ROWS)
@@ -289,7 +302,10 @@ holder:SetScript("OnUpdate", function(_, elapsed)
 			changed = true
 		end
 	end
-	if changed then refresh() end
+	if changed or missing then
+		missing = nil
+		refresh()
+	end
 	refreshApproval()
 end)
 
@@ -516,6 +532,67 @@ hooksecurefunc("RollOnLoot", function(rollID)
 		end
 	end
 end)
+
+-----------------------------------------
+-- the roll windows' buttons
+
+local PASS, NEED_ROLL, GREED_ROLL, DISENCHANT_ROLL = 0, 1, 2, 3
+
+local function rollOf(rollID)
+	local link = rollID and GetLootRollItemLink(rollID)
+	local item = link and tonumber(link:match("item:(%d+)"))
+	for _, id in ipairs(order) do
+		if item and rolls[id].item == item and not rolls[id].decided then return rolls[id] end
+	end
+end
+
+-- What a choice means here, on the button's own tooltip: its owner is set. Also for DragonUI's extra rolls.
+-- Returns whether the item is ours to explain.
+function EPGP.RollTooltip(rollID, choice)
+	local roll = rollOf(rollID)
+	if not roll then return false end
+	local guest = roll.cost == 0
+	local function line(words) GameTooltip:AddLine(words, 1, 1, 1, true) end
+	local function gold(words) GameTooltip:AddLine(words, 1, 0.82, 0, true) end
+	if choice == NEED_ROLL then
+		GameTooltip:SetText("Need: main spec")
+		if roll.place == 0 then
+			GameTooltip:AddLine("Your class can't use this item.", 1, 0.25, 0.25, true)
+		elseif guest then
+			line("You're not in the guild, so you only win if no member wants it for their main spec.")
+		else
+			line("The highest priority wins. No dice are rolled.")
+			gold(string.format("You'd be %s now. Costs %d GP if you win.", place(roll.place), roll.cost))
+		end
+	elseif choice == GREED_ROLL then
+		GameTooltip:SetText("Greed: off-spec")
+		line("You only win if nobody wants it for their main spec. Then the highest priority wins.")
+		if not guest then gold(string.format("Costs %d GP if you win.", roll.offspec)) end
+	elseif choice == DISENCHANT_ROLL then
+		GameTooltip:SetText("Disenchant")
+		line("Only if nobody wants the item. Costs no GP.")
+	elseif choice == PASS then
+		GameTooltip:SetText("Pass")
+		line("You don't want it. Costs no GP.")
+	end
+	GameTooltip:Show()
+	return true
+end
+
+for i = 1, NUM_GROUP_LOOT_FRAMES or 4 do
+	local name = "GroupLootFrame" .. i
+	for suffix, choice in pairs({ RollButton = NEED_ROLL, GreedButton = GREED_ROLL, DisenchantButton = DISENCHANT_ROLL, PassButton = PASS }) do
+		local button = _G[name .. suffix]
+		if button then
+			button:HookScript("OnEnter", function(self)
+				local frame = _G[name]
+				if not rollOf(frame.rollID) then return end
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				EPGP.RollTooltip(frame.rollID, choice)
+			end)
+		end
+	end
+end
 
 -----------------------------------------
 -- /epgp

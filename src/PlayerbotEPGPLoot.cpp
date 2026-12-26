@@ -79,6 +79,8 @@ namespace PlayerbotEPGP
             int64 lastSent = 0;
             bool resend = true;
             bool finishing = false;                     // the core is announcing our result
+            bool timed = false;                         // the core's own timer is extended
+            void const* stripped = nullptr;             // the packet Need was last taken out of
         };
         // Written by the packet hooks on map threads (behind the lock) and by UpdateRolls, while those rest.
         std::mutex rollLock;
@@ -86,6 +88,11 @@ namespace PlayerbotEPGP
         std::atomic<uint32> rollCount{ 0 };             // so a packet without any roll open costs nothing
 
         std::unordered_map<ObjectGuid::LowType, std::unordered_set<uint32>> mailed;
+
+        // Rolls the module leaves alone, on a corpse whose timer it may extend: group and start by item.
+        struct PlainRoll { uint32 group = 0; int64 started = 0; };
+        std::map<ObjectGuid, PlainRoll> plainRolls;
+        constexpr int64 CORE_ROLL_MS = 60 * IN_MILLISECONDS;
 
         int64 NowMs() { return int64(GameTime::GetGameTimeMS().count()); }
 
@@ -366,6 +373,15 @@ namespace PlayerbotEPGP
             return names;
         }
 
+        // Whether the class could ever wear it. Need is for that; Greed stays open.
+        bool CanUse(Player const* player, ItemTemplate const* proto)
+        {
+            if (!(proto->AllowableClass & player->getClassMask()) || !(proto->AllowableRace & player->getRaceMask()))
+                return false;
+            uint32 const skill = proto->GetSkill();
+            return !skill || GetSkillRaceClassInfo(skill, player->getRace(), player->getClass());
+        }
+
         template <typename F>
         void ForAddonPlayers(Group* group, F const& send)
         {
@@ -407,7 +423,7 @@ namespace PlayerbotEPGP
                 bool const guest = mine.guest;
                 SendAddon(player, Acore::StringFormat("ROLL:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}", t.id, t.item, t.random, t.approval ? "A" : "O",
                     left, guest ? 0 : CostFor(player, proto, t.expansion, false), guest ? 0 : CostFor(player, proto, t.expansion, true),
-                    place, waiting.size(), names, approver ? approver->GetName() : "",
+                    CanUse(player, proto) ? place : 0, waiting.size(), names, approver ? approver->GetName() : "",
                     t.approval && player->GetGuildId() == t.guild && IsOfficer(player) ? 1 : 0));
                 SendRows(player, Acore::StringFormat("BID:{}", t.id), rows, Acore::StringFormat("BEND:{}:{}", t.id, bids.size()));
             });
@@ -598,6 +614,20 @@ namespace PlayerbotEPGP
             }
 
             int64 const now = NowMs();
+            if (!t.timed)
+            {
+                t.timed = true;
+                Player* there = nullptr;
+                for (ObjectGuid guid : t.eligible)
+                    if (Player* player = ObjectAccessor::FindPlayer(guid))
+                    {
+                        if (!IsBot(player) && !CanUse(player, sObjectMgr->GetItemTemplate(t.item)))
+                            roll->DisallowNeed(guid);
+                        if (player->GetMapId() == t.map && player->GetInstanceId() == t.instance)
+                            there = player;
+                    }
+                ExtendTimer(roll, there, (GetConfig().rollSeconds + 15) * IN_MILLISECONDS);
+            }
             AskBots(t, roll, budget);
 
             if (!t.approval)
@@ -643,7 +673,7 @@ namespace PlayerbotEPGP
 
         // --- packets --------------------------------------------------------------------------------
 
-        void OnStartRoll(Player* player, WorldPacket const& packet)
+        void OnStartRoll(Player* player, WorldPacket& packet)
         {
             // item guid, map, slot, item, random suffix, random property, count, countdown, votes
             if (packet.size() < 37)
@@ -651,10 +681,17 @@ namespace PlayerbotEPGP
             ObjectGuid const itemGuid(packet.read<uint64>(0));
             uint32 const mapId = packet.read<uint32>(8), itemId = packet.read<uint32>(16);
             Map* map = player->FindMap();
-            if (!map || !map->IsRaid() || map->GetId() != mapId || !player->GetGroup() || !IsEPGPItem(sObjectMgr->GetItemTemplate(itemId)))
+            if (!map || !map->IsRaid() || map->GetId() != mapId || !player->GetGroup())
                 return;
+            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
 
             std::lock_guard<std::mutex> guard(rollLock);
+            if (!IsEPGPItem(proto))
+            {
+                if (!plainRolls.contains(itemGuid) && GetRaidGuild(map))
+                    plainRolls[itemGuid] = { uint32(player->GetGroup()->GetGUID().GetCounter()), NowMs() };
+                return;
+            }
             auto itr = rolls.find(itemGuid);
             if (itr == rolls.end())
             {
@@ -677,7 +714,23 @@ namespace PlayerbotEPGP
                 itr = rolls.emplace(itemGuid, std::move(t)).first;
                 rollCount = uint32(rolls.size());
             }
-            itr->second.eligible.insert(player->GetGUID());
+            TrackedRoll& t = itr->second;
+            t.eligible.insert(player->GetGUID());
+
+            // The game's window shows this time, and Need only for who can use the item. One packet may go to several
+            // players, so Need is put back for the next one.
+            int64 const left = std::max<int64>(1000, t.started + int64(GetConfig().rollSeconds) * IN_MILLISECONDS - NowMs());
+            packet.put<uint32>(32, uint32(left));
+            uint8 votes = packet.read<uint8>(36);
+            if (t.stripped == &packet)
+                votes |= ROLL_FLAG_TYPE_NEED;
+            t.stripped = nullptr;
+            if ((votes & ROLL_FLAG_TYPE_NEED) && !IsBot(player) && !CanUse(player, proto))
+            {
+                votes &= ~ROLL_FLAG_TYPE_NEED;
+                t.stripped = &packet;
+            }
+            packet.put<uint8>(36, votes);
         }
 
         class LootServerScript : public ServerScript
@@ -691,7 +744,7 @@ namespace PlayerbotEPGP
                 if (packet.GetOpcode() == SMSG_LOOT_START_ROLL)
                 {
                     if (Enabled && session->GetPlayer())
-                        OnStartRoll(session->GetPlayer(), packet);
+                        OnStartRoll(session->GetPlayer(), const_cast<WorldPacket&>(packet));
                 }
                 else if (packet.GetOpcode() == SMSG_LOOT_ROLL && rollCount)
                 {
@@ -735,8 +788,33 @@ namespace PlayerbotEPGP
         };
     }
 
+    // Extending a corpse's timer holds up its other rolls too: whoever hasn't chosen passes when their time is up.
+    void EndPlainRolls()
+    {
+        for (auto itr = plainRolls.begin(); itr != plainRolls.end();)
+        {
+            Group* group = sGroupMgr->GetGroupByGUID(itr->second.group);
+            Roll* roll = group ? FindRoll(group, itr->first) : nullptr;
+            if (roll && NowMs() < itr->second.started + CORE_ROLL_MS)
+            {
+                ++itr;
+                continue;
+            }
+            std::vector<ObjectGuid> waiting;
+            if (roll)
+                for (auto const& [guid, vote] : roll->playerVote)
+                    if (vote == NOT_EMITED_YET)
+                        waiting.push_back(guid);
+            // The last vote ends the roll.
+            for (ObjectGuid guid : waiting)
+                group->CountRollVote(guid, itr->first, ROLL_PASS);
+            itr = plainRolls.erase(itr);
+        }
+    }
+
     void UpdateRolls()
     {
+        EndPlainRolls();
         if (!rollCount)
             return;
         uint32 budget = BOTS_PER_TICK;

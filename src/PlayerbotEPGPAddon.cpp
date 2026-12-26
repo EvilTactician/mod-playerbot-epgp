@@ -621,8 +621,7 @@ namespace PlayerbotEPGP
         c.offspecPercent = std::min<uint32>(100, sConfigMgr->GetOption<uint32>("PlayerbotEPGP.GP.Offspec", c.offspecPercent));
         c.bisPercent = sConfigMgr->GetOption<uint32>("PlayerbotEPGP.BestInSlotBonus", c.bisPercent);
         c.decayPercent = std::min<uint32>(99, sConfigMgr->GetOption<uint32>("PlayerbotEPGP.WeeklyDecay", c.decayPercent));
-        // The core ends a roll after 60 seconds.
-        c.rollSeconds = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("PlayerbotEPGP.Loot.RollSeconds", c.rollSeconds), 10, 55);
+        c.rollSeconds = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("PlayerbotEPGP.Loot.RollSeconds", c.rollSeconds), 10, 300);
         c.approval = std::min<uint32>(APPROVAL_EPIC, sConfigMgr->GetOption<uint32>("PlayerbotEPGP.Loot.Approval", c.approval));
         c.approvalSeconds = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("PlayerbotEPGP.Loot.ApprovalSeconds", c.approvalSeconds), 15, 600);
         c.logKeep = sConfigMgr->GetOption<uint32>("PlayerbotEPGP.Loot.LogSize", c.logKeep);
