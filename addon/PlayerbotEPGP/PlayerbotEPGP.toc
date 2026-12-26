@@ -2,7 +2,7 @@
 ## Title: Playerbot EPGP
 ## Notes: EPGP loot for guild raids with playerbots: live bids, loot approval and GP on item tooltips. Needs mod-playerbot-epgp on the server.
 ## Author: EvilTactician
-## Version: 0.1.7-alpha
+## Version: 0.1.8-alpha
 ## SavedVariables: PlayerbotEPGPDB
 
 Core.lua

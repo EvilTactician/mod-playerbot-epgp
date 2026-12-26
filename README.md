@@ -1,10 +1,10 @@
-# mod-playerbot-epgp 0.1.7-alpha
+# mod-playerbot-epgp 0.1.8-alpha
 
 <div align="center">
 
 ![Interface Version](https://img.shields.io/badge/Interface-30300-blue)
 ![WoW Version](https://img.shields.io/badge/WoW-3.3.5a-orange)
-[![Version](https://img.shields.io/badge/Version-0.1.7--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
+[![Version](https://img.shields.io/badge/Version-0.1.8--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 </div>

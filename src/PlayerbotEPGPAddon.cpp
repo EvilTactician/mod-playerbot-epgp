@@ -113,9 +113,11 @@ namespace PlayerbotEPGP
         {
             uint32 const guildId = player->GetGuildId();
             bool const on = config.enabled && guildId;
-            SendAddon(player, Acore::StringFormat("H:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}", on ? 1 : 0, on && IsOfficer(player) ? 1 : 0,
+            auto share = [](Category category) { return std::lround(config.multiplier[category] * 100.0f); };
+            SendAddon(player, Acore::StringFormat("H:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}", on ? 1 : 0, on && IsOfficer(player) ? 1 : 0,
                 CurrentExpansion(player), on ? GetGuildData(guildId).approval : 0, config.bisPercent, config.offspecPercent, config.baseGP,
-                HasProgression() ? 1 : 0, GetStage(player), config.decayPercent, GameTime::GetGameTime().count()));
+                HasProgression() ? 1 : 0, GetStage(player), config.decayPercent, GameTime::GetGameTime().count(),
+                share(CATEGORY_PLAYER), share(CATEGORY_ALTBOT), share(CATEGORY_RANDOM)));
         }
 
         void SendStandings(Player* player, uint8 expansion)

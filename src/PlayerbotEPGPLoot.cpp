@@ -348,6 +348,13 @@ namespace PlayerbotEPGP
             return tie(a) > tie(b);
         }
 
+        // Whether only the random draw puts the first ahead of the second.
+        bool FirstPlaceDrawn(std::vector<Bid> const& bids)
+        {
+            return bids.size() > 1 && BidRank(bids[0]) == BidRank(bids[1]) && std::abs(bids[0].effective - bids[1].effective) <= 0.0001f
+                && (bids[0].kind == BID_BIS) == (bids[1].kind == BID_BIS);
+        }
+
         RollVote VoteOf(Roll const* roll, ObjectGuid guid)
         {
             auto itr = roll->playerVote.find(guid);
@@ -414,7 +421,7 @@ namespace PlayerbotEPGP
 
         // ROLL:<id>:<item>:<random>:<O open / A approval / Q in line for it>:<seconds left>:<cost>:<off-spec cost>:<1 = your class can use it>
         //     :<how many are choosing>:<some of their names>:<who decides>:<1 = you can>:<your priority>:<with bonus>
-        // BID:<id>:<name>,<class>,<kind>,<guest>,<pr>,<with bonus>;...   BEND:<id>:<how many in all>
+        // BID:<id>:<name>,<class>,<kind>,<guest>,<pr>,<with bonus>;...   BEND:<id>:<how many in all>:<1 = first place is a random draw>
         void SendList(TrackedRoll& t, Group* group, Roll const* roll)
         {
             std::vector<Bid> const bids = Bids(t, roll);
@@ -442,7 +449,7 @@ namespace PlayerbotEPGP
                     left, guest ? 0 : CostFor(player, proto, t.expansion, false), guest ? 0 : CostFor(player, proto, t.expansion, true),
                     CanUse(player, proto) ? 1 : 0, waiting.size(), names, approver ? approver->GetName() : "",
                     t.approval && player->GetGuildId() == t.guild && IsOfficer(player) ? 1 : 0, mine.pr, mine.effective));
-                SendRows(player, Acore::StringFormat("BID:{}", t.id), rows, Acore::StringFormat("BEND:{}:{}", t.id, bids.size()));
+                SendRows(player, Acore::StringFormat("BID:{}", t.id), rows, Acore::StringFormat("BEND:{}:{}:{}", t.id, bids.size(), FirstPlaceDrawn(bids) ? 1 : 0));
             });
             t.shown = bids.size() * 1000 + waiting.size();
             t.lastSent = NowMs();

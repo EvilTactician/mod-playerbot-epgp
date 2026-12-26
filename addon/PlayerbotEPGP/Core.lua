@@ -102,13 +102,15 @@ EPGP.ReadBid = readBid
 local handlers = {}
 
 function handlers.H(text)
-	local on, officer, expansion, approval, bis, offspec, start, progression, stage, decay, now = strsplit(":", text)
+	local on, officer, expansion, approval, bis, offspec, start, progression, stage, decay, now, player, altbot, random = strsplit(":", text)
 	EPGP.answered = true
 	EPGP.connected = on == "1"
 	EPGP.officer = officer == "1"
 	EPGP.expansion, EPGP.approval, EPGP.stage = num(expansion), num(approval), num(stage)
 	EPGP.bisBonus, EPGP.offspec, EPGP.start, EPGP.decay = num(bis), num(offspec), num(start), num(decay)
 	EPGP.progression = progression == "1"
+	-- How much of a raid's EP each kind of raider earns, in percent.
+	EPGP.shares = player and { [EPGP.PLAYER] = num(player), [EPGP.ALTBOT] = num(altbot), [EPGP.RANDOM] = num(random) }
 	EPGP.clock = num(now) - time()
 	EPGP.Tell("STATE")
 end

@@ -13,7 +13,7 @@ local ROWS = 5              -- bidders listed before "+N more"
 local KEEP_DECIDED = 15     -- seconds a decided item stays listed
 local STALE = 20            -- seconds past its time a roll is dropped if the server went quiet
 
-local GREEN, BLUE, RED = "|cff40ff40", "|cff66bbff", "|cffff4040"
+local GREEN, BLUE, RED, ORANGE = "|cff40ff40", "|cff66bbff", "|cffff4040", "|cffff8000"
 
 -- "Your priority: 4.45", as Need or as off-spec, which best in slot doesn't raise. Guests have none.
 local function yourPriority(roll, offspec)
@@ -137,6 +137,9 @@ local function newCard()
 	card.priority = text(card, "GameFontNormalSmall", "RIGHT")
 	card.priority:SetText("Priority")
 	card.rows = {}
+	card.tie = text(card)
+	card.tie:SetWidth(WIDTH - 2 * PAD)
+	card.tie:SetText(ORANGE .. "Tied for priority, resorting to random pick.|r")
 	card.foot = text(card, "GameFontDisableSmall")
 	card.foot:SetWidth(WIDTH - 2 * PAD)
 	return card
@@ -219,6 +222,15 @@ local function fillCard(card, roll)
 		y = y + ROW_H
 	end
 	for i = #list + 1, #card.rows do card.rows[i]:Hide() end
+
+	-- Not when the raid leader gave it to someone else.
+	if roll.tied and not (roll.decided and roll.winner ~= roll.bids[1].name) then
+		card.tie:SetPoint("TOPLEFT", card, "TOPLEFT", PAD, -(y + 3))
+		card.tie:Show()
+		y = y + 3 + card.tie:GetStringHeight()
+	else
+		card.tie:Hide()
+	end
 
 	local foot = footer(roll) or ""
 	if roll.total > shown then
@@ -460,8 +472,9 @@ refreshApproval = function()
 	local left = math.max(0, math.floor(roll.ends - GetTime()))
 	f.note:ClearAllPoints()
 	f.note:SetPoint("TOPLEFT", f.wants, "BOTTOMLEFT", 0, -12 - #roll.bids * 18)
-	f.note:SetText(string.format("Waiting for your decision. After %d:%02d it goes to %s, who has the highest priority.%s",
+	f.note:SetText(string.format("Waiting for your decision. After %d:%02d it goes to %s, who %s.%s",
 		math.floor(left / 60), left % 60, first or "nobody",
+		roll.tied and "tied for the highest priority and was picked at random" or "has the highest priority",
 		inLine > 0 and string.format("\n|cffffd100%d more %s after this one, each with its own time.|r", inLine, inLine == 1 and "item" or "items") or ""))
 	f.give:SetText("Give to " .. (f.chosen or ""))
 	f:SetHeight(42 + 36 + 10 + 12 + 12 + #roll.bids * 18 + f.note:GetStringHeight() + 14 + 24 + 14)
@@ -506,10 +519,12 @@ function EPGP.handlers.BID(message)
 end
 
 function EPGP.handlers.BEND(message)
-	local id, total = strsplit(":", message)
+	local id, total, tied = strsplit(":", message)
 	id = tonumber(id)
 	if not rolls[id] then return end
-	rolls[id].bids, rolls[id].total = incoming[id] or {}, tonumber(total) or 0
+	local roll = rolls[id]
+	roll.bids, roll.total = incoming[id] or {}, tonumber(total) or 0
+	roll.tied = tied == "1" and #roll.bids > 1
 	incoming[id] = nil
 	refresh()
 	refreshApproval()
