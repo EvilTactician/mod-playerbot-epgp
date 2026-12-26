@@ -247,6 +247,25 @@ namespace PlayerbotEPGP
             return worse(EQUIPMENT_SLOT_MAINHAND);
         }
 
+        // Playerbots asks whether the bot can equip the item right now, which a dead one can't: it counts as alive for
+        // the length of the question. Only the state itself changes, and only while the maps rest.
+        class AliveForNow : public Unit
+        {
+        public:
+            AliveForNow() = delete;
+
+            struct Guard
+            {
+                explicit Guard(Unit* unit) : state(unit->*(&AliveForNow::m_deathState)), was(state) { state = DeathState::Alive; }
+                ~Guard() { state = was; }
+                Guard(Guard const&) = delete;
+                Guard& operator=(Guard const&) = delete;
+
+                DeathState& state;
+                DeathState const was;
+            };
+        };
+
         bool Wants(Player* bot, TrackedRoll const& t, ItemTemplate const* proto, bool bis)
         {
             if (Token const* token = GetToken(t.item))
@@ -260,6 +279,7 @@ namespace PlayerbotEPGP
             if (bot->GetItemCount(t.item, true) && (!pairs || proto->MaxCount == 1 || proto->HasFlag(ITEM_FLAG_UNIQUE_EQUIPPABLE)))
                 return false;
             std::string const param = t.random ? Acore::StringFormat("{},{}", t.item, t.random) : std::to_string(t.item);
+            AliveForNow::Guard const alive(bot);
             ItemUsage const usage = ai->GetAiObjectContext()->GetValue<ItemUsage>("item usage", param)->Get();
             if (usage != ITEM_USAGE_EQUIP && usage != ITEM_USAGE_REPLACE)
                 return false;
