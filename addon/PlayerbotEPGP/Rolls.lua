@@ -10,12 +10,16 @@ local PAD = 8
 local ICON = 26
 local ROW_H = 14
 local ROWS = 5              -- bidders listed before "+N more"
-local KEEP_DECIDED = 8      -- seconds a decided item stays listed
+local KEEP_DECIDED = 15     -- seconds a decided item stays listed
 local STALE = 20            -- seconds past its time a roll is dropped if the server went quiet
 
-local ORDINAL = { "1st", "2nd", "3rd" }
-local function place(n)
-	return ORDINAL[n] or (n .. "th")
+local GREEN, BLUE, RED = "|cff40ff40", "|cff66bbff", "|cffff4040"
+
+-- "Your priority: 4.45", as Need or as off-spec, which best in slot doesn't raise. Guests have none.
+local function yourPriority(roll, offspec)
+	if roll.cost == 0 then return end
+	local bis = not offspec and roll.effective > roll.pr
+	return string.format("%sYour priority: %.2f%s|r", GREEN, offspec and roll.pr or roll.effective, bis and " (best in slot)" or "")
 end
 
 local rolls, order = {}, {}     -- by the server's roll id; order oldest first
@@ -183,12 +187,11 @@ local function fillCard(card, roll)
 	local open = not (roll.decided or roll.approval or mine or roll.chosen)
 	local cost = ""
 	if roll.cost > 0 then
-		cost = string.format("Costs %d GP", mine and mine.kind == EPGP.OFFSPEC and roll.offspec or roll.cost)
+		cost = BLUE .. string.format("Costs %d GP|r", mine and mine.kind == EPGP.OFFSPEC and roll.offspec or roll.cost)
 		if open then cost = cost .. string.format(" |cff999999(%d off-spec)|r", roll.offspec) end
 	end
 	card.cost:SetText(cost)
-	card.place:SetText(open and (roll.place == 0 and "|cffff4040Your class can't use it|r"
-		or string.format("Need would put you |cffffd100%s|r", place(roll.place))) or "")
+	card.place:SetText(open and (roll.usable and yourPriority(roll) or not roll.usable and RED .. "Your class can't use it|r") or "")
 
 	local y = PAD + ICON + 6 + (open and ROW_H or 0)
 	local shown = math.min(#roll.bids, ROWS)
@@ -466,7 +469,7 @@ end
 local incoming = {}
 
 function EPGP.handlers.ROLL(message)
-	local id, item, _, state, left, cost, offspec, pos, waiting, names, approver, can = strsplit(":", message)
+	local id, item, _, state, left, cost, offspec, usable, waiting, names, approver, can, pr, effective = strsplit(":", message)
 	id = tonumber(id)
 	local roll = rolls[id]
 	if not roll then
@@ -474,7 +477,8 @@ function EPGP.handlers.ROLL(message)
 		rolls[id] = roll
 		order[#order + 1] = id
 	end
-	roll.item, roll.cost, roll.offspec, roll.place = tonumber(item), tonumber(cost), tonumber(offspec), tonumber(pos)
+	roll.item, roll.cost, roll.offspec = tonumber(item), tonumber(cost), tonumber(offspec)
+	roll.usable, roll.pr, roll.effective = usable ~= "0", tonumber(pr) or 0, tonumber(effective) or 0
 	roll.approval, roll.approver, roll.canDecide = state == "A", approver, can == "1"
 	roll.ends = GetTime() + (tonumber(left) or 0)
 	roll.waiting, roll.names = tonumber(waiting) or 0, {}
@@ -553,21 +557,27 @@ function EPGP.RollTooltip(rollID, choice)
 	if not roll then return false end
 	local guest = roll.cost == 0
 	local function line(words) GameTooltip:AddLine(words, 1, 1, 1, true) end
-	local function gold(words) GameTooltip:AddLine(words, 1, 0.82, 0, true) end
+	-- Your priority and the price, for guild members.
+	local function terms(offspec)
+		local priority = yourPriority(roll, offspec)
+		if not priority then return end
+		GameTooltip:AddLine(priority)
+		GameTooltip:AddLine(string.format("%sCosts %d GP if you win.|r", BLUE, offspec and roll.offspec or roll.cost))
+	end
 	if choice == NEED_ROLL then
 		GameTooltip:SetText("Need: main spec")
-		if roll.place == 0 then
+		if not roll.usable then
 			GameTooltip:AddLine("Your class can't use this item.", 1, 0.25, 0.25, true)
 		elseif guest then
 			line("You're not in the guild, so you only win if no member wants it for their main spec.")
 		else
 			line("The highest priority wins. No dice are rolled.")
-			gold(string.format("You'd be %s now. Costs %d GP if you win.", place(roll.place), roll.cost))
+			terms(false)
 		end
 	elseif choice == GREED_ROLL then
 		GameTooltip:SetText("Greed: off-spec")
 		line("You only win if nobody wants it for their main spec. Then the highest priority wins.")
-		if not guest then gold(string.format("Costs %d GP if you win.", roll.offspec)) end
+		terms(true)
 	elseif choice == DISENCHANT_ROLL then
 		GameTooltip:SetText("Disenchant")
 		line("Only if nobody wants the item. Costs no GP.")
@@ -600,14 +610,14 @@ end
 -- Two made-up rolls, to see and place the list without a raid.
 local function demo()
 	local names = { "Tazra", "Gabrina", "Kalthor", "Gorgrok", "Kurushi", "Moorna", "Xawi" }
-	EPGP.handlers.ROLL("1:17063:0:O:45:69:17:2:34:Vindicta,Nuying,Malakor::0")
+	EPGP.handlers.ROLL("1:17063:0:O:45:69:17:1:34:Vindicta,Nuying,Malakor::0:4.45:4.45")
 	EPGP.handlers.BID("1:Tazra,3,1,0,11.80,17.70;Gabrina,4,0,0,4.75,4.75")
 	EPGP.handlers.BEND("1:2")
 	local rows = {}
 	for i, name in ipairs(names) do
 		rows[i] = string.format("%s,%d,%d,0,%.2f,%.2f", name, i, i == 1 and 1 or 0, 12 - i, (12 - i) * (i == 1 and 1.5 or 1))
 	end
-	EPGP.handlers.ROLL("2:18563:0:A:105:218:55:3:0::" .. me() .. ":1")
+	EPGP.handlers.ROLL("2:18563:0:A:105:218:55:1:0::" .. me() .. ":1:4.45:4.45")
 	EPGP.handlers.BID("2:" .. table.concat(rows, ";"))
 	EPGP.handlers.BEND("2:7")
 end
