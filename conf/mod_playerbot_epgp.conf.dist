@@ -1,0 +1,135 @@
+[worldserver]
+
+########################################
+# mod-playerbot-epgp
+########################################
+#
+#    PlayerbotEPGP.Enable
+#        Description: EPGP loot in guild raids. Off: rolls work as they always did, nobody earns
+#                     points and the addon's windows and guild tabs don't show. Nothing is lost.
+#        Default:     1
+#
+#    PlayerbotEPGP.Announce
+#        Description: Tell the players in the raid who won an item, for how much and who was next,
+#                     and how much EP a boss gave.
+#        Default:     1
+#
+#    PlayerbotEPGP.MinGuildMembers
+#        Description: EPGP is used when at least this many characters in the raid, bots included, are
+#                     in the same guild. With fewer, nobody earns points and loot rolls as usual, so a
+#                     pick-up raid isn't affected.
+#        Default:     5
+
+PlayerbotEPGP.Enable = 1
+PlayerbotEPGP.Announce = 1
+PlayerbotEPGP.MinGuildMembers = 5
+
+#
+#    PlayerbotEPGP.EP.Boss
+#        Description: Effort Points for everyone in the raid when a boss dies, times the raid's
+#                     weight. Dead or alive makes no difference. A boss pays once per lockout.
+#        Default:     100
+#
+#    PlayerbotEPGP.EP.RaidWeights
+#        Description: Percent of EP.Boss per raid, as "map:percent,map:percent". Every raid is 100,
+#                     whatever its size, except four optional ones at 50: Zul'Gurub, Ruins of
+#                     Ahn'Qiraj and Zul'Aman reset every three days instead of seven, and Vault of
+#                     Archavon is one quick boss at a time. Naxxramas and Onyxia with 40 players
+#                     (mod-individual-progression) are 533.40 and 249.40.
+#                     Classic: 409 Molten Core, 249.40 Onyxia's Lair, 469 Blackwing Lair, 309
+#                     Zul'Gurub, 509 Ruins of Ahn'Qiraj, 531 Temple of Ahn'Qiraj, 533.40 Naxxramas.
+#                     The Burning Crusade: 532 Karazhan, 565 Gruul's Lair, 544 Magtheridon's Lair,
+#                     548 Serpentshrine Cavern, 550 Tempest Keep, 534 Hyjal Summit, 564 Black
+#                     Temple, 568 Zul'Aman, 580 Sunwell Plateau.
+#                     Wrath: 533 Naxxramas, 615 The Obsidian Sanctum, 616 The Eye of Eternity, 624
+#                     Vault of Archavon, 603 Ulduar, 649 Trial of the Crusader, 249 Onyxia's Lair,
+#                     631 Icecrown Citadel, 724 The Ruby Sanctum.
+#                     Example: "309:100,568:100" makes Zul'Gurub and Zul'Aman count in full.
+#        Default:     ""
+#
+#    PlayerbotEPGP.EP.FirstKillBonus
+#        Description: Extra EP for the guild's first kill of a boss, in percent. 100 = double EP.
+#        Default:     100
+#
+#    PlayerbotEPGP.EP.Attempt
+#    PlayerbotEPGP.EP.AttemptSeconds
+#    PlayerbotEPGP.EP.AttemptsPerBoss
+#        Description: EP for a serious wipe on a boss the guild hasn't killed yet: the fight lasted
+#                     at least this many seconds and at least half the raid died. At most this many
+#                     attempts per boss and lockout give EP. 0 EP turns it off.
+#        Default:     10, 30, 5
+#
+#    PlayerbotEPGP.EP.Time
+#    PlayerbotEPGP.EP.TimeMinutes
+#        Description: EP for every so many minutes in which the raid pulled or killed a boss.
+#        Default:     0 (off), 15
+#
+#    PlayerbotEPGP.EP.Players
+#    PlayerbotEPGP.EP.Altbots
+#    PlayerbotEPGP.EP.RandomBots
+#        Description: What share of the EP each kind of raider gets. Altbots are characters from a
+#                     player's account played by playerbots.
+#        Default:     1.0, 0.9, 0.75
+
+PlayerbotEPGP.EP.Boss = 100
+PlayerbotEPGP.EP.RaidWeights = ""
+PlayerbotEPGP.EP.FirstKillBonus = 100
+PlayerbotEPGP.EP.Attempt = 10
+PlayerbotEPGP.EP.AttemptSeconds = 30
+PlayerbotEPGP.EP.AttemptsPerBoss = 5
+PlayerbotEPGP.EP.Time = 0
+PlayerbotEPGP.EP.TimeMinutes = 15
+PlayerbotEPGP.EP.Players = 1.0
+PlayerbotEPGP.EP.Altbots = 0.9
+PlayerbotEPGP.EP.RandomBots = 0.75
+
+#
+#    PlayerbotEPGP.GP.Start
+#        Description: Gear Points everyone starts with. Keeps the first item from deciding too much.
+#        Default:     100
+#
+#    PlayerbotEPGP.GP.Offspec
+#        Description: What an off-spec item costs a player, in percent of its price. Greed on a roll
+#                     is an off-spec bid.
+#        Default:     25
+#
+#    PlayerbotEPGP.BestInSlotBonus
+#        Description: Extra priority, in percent, for an item on the bidder's best in slot list for
+#                     the end of the raid's expansion. For that item only; it costs its full price.
+#                     The same for players and bots. 0 = off.
+#        Default:     50
+#
+#    PlayerbotEPGP.WeeklyDecay
+#        Description: Percent of everyone's EP and GP that goes away each week. 0 = off.
+#        Default:     0
+
+PlayerbotEPGP.GP.Start = 100
+PlayerbotEPGP.GP.Offspec = 25
+PlayerbotEPGP.BestInSlotBonus = 50
+PlayerbotEPGP.WeeklyDecay = 0
+
+#
+#    PlayerbotEPGP.Loot.RollSeconds
+#        Description: Seconds players have to choose on a roll, 10 to 300. It ends sooner when every
+#                     player has chosen. Above 60, blue and green items in the same raids get it too.
+#        Default:     120
+#
+#    PlayerbotEPGP.Loot.Approval
+#        Description: Items the raid leader hands out by hand, for guilds that haven't chosen in the
+#                     Raid Standings tab. 0 off, 1 legendary or better, 2 epic or better.
+#        Default:     1
+#
+#    PlayerbotEPGP.Loot.ApprovalSeconds
+#        Description: Seconds the raid leader has per item: they come up one at a time. After that the
+#                     highest priority gets the item.
+#        Default:     120
+#
+#    PlayerbotEPGP.Loot.LogSize
+#        Description: Items the loot log keeps per guild and expansion. What older ones cost still
+#                     counts. 0 keeps everything.
+#        Default:     1000
+
+PlayerbotEPGP.Loot.RollSeconds = 120
+PlayerbotEPGP.Loot.Approval = 1
+PlayerbotEPGP.Loot.ApprovalSeconds = 120
+PlayerbotEPGP.Loot.LogSize = 1000
