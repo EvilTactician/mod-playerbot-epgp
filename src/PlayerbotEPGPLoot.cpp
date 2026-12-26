@@ -90,8 +90,16 @@ namespace PlayerbotEPGP
 
         std::unordered_map<ObjectGuid::LowType, std::unordered_set<uint32>> mailed;
 
-        // An EPGP raid's rolls for blues and greens, by item: the core's own, with the same time to choose.
-        struct PlainRoll { uint32 group = 0, map = 0, instance = 0; int64 started = 0; bool timed = false; };
+        // An EPGP raid's other rolls, for blues, greens and what isn't gear, by item: the core's own, with the same time
+        // to choose.
+        struct PlainRoll
+        {
+            uint32 group = 0, map = 0, instance = 0;
+            int64 started = 0;
+            bool timed = false;
+            std::unordered_set<ObjectGuid> noNeed;      // players of a class that can't use it
+            void const* stripped = nullptr;
+        };
         std::map<ObjectGuid, PlainRoll> plainRolls;
         constexpr uint32 CORE_ROLL_SECONDS = 60;
         constexpr uint32 CORPSE_SECONDS = 10 * MINUTE;
@@ -410,6 +418,12 @@ namespace PlayerbotEPGP
             return !skill || GetSkillRaceClassInfo(skill, player->getRace(), player->getClass());
         }
 
+        // Things for one class that aren't gear roll as usual, but Need is still for that class: Ancient Petrified Leaf.
+        bool ClassAllowed(Player const* player, ItemTemplate const* proto)
+        {
+            return proto->AllowableClass & player->getClassMask();
+        }
+
         template <typename F>
         void ForAddonPlayers(Group* group, F const& send)
         {
@@ -724,6 +738,21 @@ namespace PlayerbotEPGP
             return uint32(std::max<int64>(1000, started + int64(GetConfig().rollSeconds) * IN_MILLISECONDS - NowMs()));
         }
 
+        // One packet may go to several players, so a Need taken out is put back for the next one.
+        void LimitNeed(WorldPacket& packet, void const*& stripped, bool noNeed)
+        {
+            uint8 votes = packet.read<uint8>(36);
+            if (stripped == &packet)
+                votes |= ROLL_FLAG_TYPE_NEED;
+            stripped = nullptr;
+            if ((votes & ROLL_FLAG_TYPE_NEED) && noNeed)
+            {
+                votes &= ~ROLL_FLAG_TYPE_NEED;
+                stripped = &packet;
+            }
+            packet.put<uint8>(36, votes);
+        }
+
         void OnStartRoll(Player* player, WorldPacket& packet)
         {
             // item guid, map, slot, item, random suffix, random property, count, countdown, votes
@@ -742,12 +771,16 @@ namespace PlayerbotEPGP
                 auto itr = plainRolls.find(itemGuid);
                 if (itr == plainRolls.end())
                 {
-                    if (GetConfig().rollSeconds <= CORE_ROLL_SECONDS || !GetRaidGuild(map))
+                    if (!GetRaidGuild(map))
                         return;
                     itr = plainRolls.emplace(itemGuid, PlainRoll{ uint32(player->GetGroup()->GetGUID().GetCounter()), mapId,
                         map->GetInstanceId(), NowMs() }).first;
                 }
-                packet.put<uint32>(32, TimeLeft(itr->second.started));
+                if (GetConfig().rollSeconds > CORE_ROLL_SECONDS)
+                    packet.put<uint32>(32, TimeLeft(itr->second.started));
+                if (!IsBot(player) && proto && !ClassAllowed(player, proto))
+                    itr->second.noNeed.insert(player->GetGUID());
+                LimitNeed(packet, itr->second.stripped, itr->second.noNeed.contains(player->GetGUID()));
                 return;
             }
             auto itr = rolls.find(itemGuid);
@@ -775,19 +808,9 @@ namespace PlayerbotEPGP
             TrackedRoll& t = itr->second;
             t.eligible.insert(player->GetGUID());
 
-            // The game's window shows this time, and Need only for who can use the item. One packet may go to several
-            // players, so Need is put back for the next one.
+            // The game's window shows this time, and Need only for who can use the item.
             packet.put<uint32>(32, TimeLeft(t.started));
-            uint8 votes = packet.read<uint8>(36);
-            if (t.stripped == &packet)
-                votes |= ROLL_FLAG_TYPE_NEED;
-            t.stripped = nullptr;
-            if ((votes & ROLL_FLAG_TYPE_NEED) && !IsBot(player) && !CanUse(player, proto))
-            {
-                votes &= ~ROLL_FLAG_TYPE_NEED;
-                t.stripped = &packet;
-            }
-            packet.put<uint8>(36, votes);
+            LimitNeed(packet, t.stripped, !IsBot(player) && !CanUse(player, proto));
         }
 
         class LootServerScript : public ServerScript
@@ -860,7 +883,10 @@ namespace PlayerbotEPGP
             if (!itr->second.timed)
             {
                 itr->second.timed = true;
-                ExtendTimer(roll, itr->second.map, itr->second.instance, GetConfig().rollSeconds * IN_MILLISECONDS);
+                for (ObjectGuid guid : itr->second.noNeed)
+                    roll->DisallowNeed(guid);
+                if (GetConfig().rollSeconds > CORE_ROLL_SECONDS)
+                    ExtendTimer(roll, itr->second.map, itr->second.instance, GetConfig().rollSeconds * IN_MILLISECONDS);
             }
             ++itr;
         }
