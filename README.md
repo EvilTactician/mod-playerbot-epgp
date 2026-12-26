@@ -1,10 +1,10 @@
-# mod-playerbot-epgp 0.1.0-alpha
+# mod-playerbot-epgp 0.1.1-alpha
 
 <div align="center">
 
 ![Interface Version](https://img.shields.io/badge/Interface-30300-blue)
 ![WoW Version](https://img.shields.io/badge/WoW-3.3.5a-orange)
-[![Version](https://img.shields.io/badge/Version-0.1.0--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
+[![Version](https://img.shields.io/badge/Version-0.1.1--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 </div>
@@ -16,7 +16,9 @@ they win. A contested item goes to the highest priority: EP divided by GP.
 
 ## How it works
 
-- **Bosses give EP**: 100 for everyone in the raid, more or less by raid, double for the guild's first
+- **It's used when at least 5 characters in the raid, bots included, are in the same guild.** Other raids roll
+  as usual. Both the number and everything below can be changed in the config.
+- **Bosses give EP**: 100 for everyone in the raid (50 in four optional raids), double for the guild's first
   kill, and a little for a serious wipe on a boss the guild hasn't killed. Players get all of it, altbots
   90% and random bots 75%.
 - **Epics and tier tokens cost GP**, by item level and slot. Blue and green items roll as usual.

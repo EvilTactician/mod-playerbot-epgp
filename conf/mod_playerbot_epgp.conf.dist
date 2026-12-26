@@ -15,8 +15,9 @@
 #        Default:     1
 #
 #    PlayerbotEPGP.MinGuildMembers
-#        Description: Members of the same guild, bots included, a raid needs in the instance to
-#                     count as a guild raid. Other raids roll as usual.
+#        Description: EPGP is used when at least this many characters in the raid, bots included, are
+#                     in the same guild. With fewer, nobody earns points and loot rolls as usual, so a
+#                     pick-up raid isn't affected.
 #        Default:     5
 
 PlayerbotEPGP.Enable = 1
@@ -30,20 +31,20 @@ PlayerbotEPGP.MinGuildMembers = 5
 #        Default:     100
 #
 #    PlayerbotEPGP.EP.RaidWeights
-#        Description: Percent of EP.Boss per raid, as "map:percent,map:percent". A raid that isn't
-#                     listed keeps its own weight, given here in brackets. Naxxramas and Onyxia with
-#                     40 players (mod-individual-progression) are 533.40 and 249.40.
-#                     Classic: 409 Molten Core (100), 249.40 Onyxia's Lair (100), 469 Blackwing Lair
-#                     (120), 309 Zul'Gurub (50), 509 Ruins of Ahn'Qiraj (50), 531 Temple of
-#                     Ahn'Qiraj (140), 533.40 Naxxramas (160).
-#                     The Burning Crusade: 532 Karazhan (60), 565 Gruul's Lair (100), 544
-#                     Magtheridon's Lair (100), 548 Serpentshrine Cavern (120), 550 Tempest Keep
-#                     (120), 534 Hyjal Summit (140), 564 Black Temple (140), 568 Zul'Aman (60), 580
-#                     Sunwell Plateau (160).
-#                     Wrath: 533 Naxxramas (100), 615 The Obsidian Sanctum (100), 616 The Eye of
-#                     Eternity (100), 624 Vault of Archavon (50), 603 Ulduar (120), 649 Trial of the
-#                     Crusader (140), 249 Onyxia's Lair (100), 631 Icecrown Citadel (160), 724 The
-#                     Ruby Sanctum (160).
+#        Description: Percent of EP.Boss per raid, as "map:percent,map:percent". Every raid is 100,
+#                     whatever its size, except four optional ones at 50: Zul'Gurub, Ruins of
+#                     Ahn'Qiraj and Zul'Aman reset every three days instead of seven, and Vault of
+#                     Archavon is one quick boss at a time. Naxxramas and Onyxia with 40 players
+#                     (mod-individual-progression) are 533.40 and 249.40.
+#                     Classic: 409 Molten Core, 249.40 Onyxia's Lair, 469 Blackwing Lair, 309
+#                     Zul'Gurub, 509 Ruins of Ahn'Qiraj, 531 Temple of Ahn'Qiraj, 533.40 Naxxramas.
+#                     The Burning Crusade: 532 Karazhan, 565 Gruul's Lair, 544 Magtheridon's Lair,
+#                     548 Serpentshrine Cavern, 550 Tempest Keep, 534 Hyjal Summit, 564 Black
+#                     Temple, 568 Zul'Aman, 580 Sunwell Plateau.
+#                     Wrath: 533 Naxxramas, 615 The Obsidian Sanctum, 616 The Eye of Eternity, 624
+#                     Vault of Archavon, 603 Ulduar, 649 Trial of the Crusader, 249 Onyxia's Lair,
+#                     631 Icecrown Citadel, 724 The Ruby Sanctum.
+#                     Example: "309:100,568:100" makes Zul'Gurub and Zul'Aman count in full.
 #        Default:     ""
 #
 #    PlayerbotEPGP.EP.FirstKillBonus

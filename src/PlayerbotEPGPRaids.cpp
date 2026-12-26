@@ -44,40 +44,88 @@ namespace PlayerbotEPGP
         constexpr uint8 PROGRESSION_STAGES = 18;
         constexpr uint8 STAGE_TBC = 8, STAGE_WOTLK = 13;
 
-        // In the order they open. Difficulty 2 of Naxxramas and Onyxia are progression's 40 player versions.
+        // In the order they open. Every raid on the way counts the same; the optional ones that reset every three
+        // days, or are one quick boss, pay half. Difficulty 2 of Naxxramas and Onyxia are progression's 40 player versions.
         std::vector<RaidInfo> const RAIDS =
         {
             // map, expansion, difficulty, stage, weight, opens after
             { 409, 0, 0,  0, 100,   0 },    // Molten Core
             { 249, 0, 2,  1, 100, 409 },    // Onyxia's Lair
-            { 469, 0, 0,  2, 120, 249 },    // Blackwing Lair
+            { 469, 0, 0,  2, 100, 249 },    // Blackwing Lair
             { 309, 0, 0,  3,  50, 469 },    // Zul'Gurub
             { 509, 0, 0,  4,  50, 469 },    // Ruins of Ahn'Qiraj
-            { 531, 0, 0,  4, 140, 469 },    // Temple of Ahn'Qiraj
-            { 533, 0, 2,  6, 160, 531 },    // Naxxramas
-            { 532, 1, 0,  8,  60, 533 },    // Karazhan
+            { 531, 0, 0,  4, 100, 469 },    // Temple of Ahn'Qiraj
+            { 533, 0, 2,  6, 100, 531 },    // Naxxramas
+            { 532, 1, 0,  8, 100, 533 },    // Karazhan
             { 565, 1, 0,  8, 100, 533 },    // Gruul's Lair
             { 544, 1, 0,  8, 100, 533 },    // Magtheridon's Lair
-            { 548, 1, 0,  9, 120, 532 },    // Serpentshrine Cavern
-            { 550, 1, 0,  9, 120, 532 },    // Tempest Keep
-            { 534, 1, 0, 10, 140, 550 },    // Hyjal Summit
-            { 564, 1, 0, 10, 140, 550 },    // Black Temple
-            { 568, 1, 0, 12,  60, 564 },    // Zul'Aman
-            { 580, 1, 0, 12, 160, 564 },    // Sunwell Plateau
+            { 548, 1, 0,  9, 100, 532 },    // Serpentshrine Cavern
+            { 550, 1, 0,  9, 100, 532 },    // Tempest Keep
+            { 534, 1, 0, 10, 100, 550 },    // Hyjal Summit
+            { 564, 1, 0, 10, 100, 550 },    // Black Temple
+            { 568, 1, 0, 12,  50, 564 },    // Zul'Aman
+            { 580, 1, 0, 12, 100, 564 },    // Sunwell Plateau
             { 533, 2, 0, 13, 100, 580 },    // Naxxramas
             { 615, 2, 0, 13, 100, 580 },    // The Obsidian Sanctum
             { 616, 2, 0, 13, 100, 580 },    // The Eye of Eternity
             { 624, 2, 0, 13,  50, 580 },    // Vault of Archavon
-            { 603, 2, 0, 14, 120, 533 },    // Ulduar
-            { 649, 2, 0, 15, 140, 603 },    // Trial of the Crusader
+            { 603, 2, 0, 14, 100, 533 },    // Ulduar
+            { 649, 2, 0, 15, 100, 603 },    // Trial of the Crusader
             { 249, 2, 0, 15, 100, 603 },    // Onyxia's Lair
-            { 631, 2, 0, 16, 160, 649 },    // Icecrown Citadel
-            { 724, 2, 0, 17, 160, 631 },    // The Ruby Sanctum
+            { 631, 2, 0, 16, 100, 649 },    // Icecrown Citadel
+            { 724, 2, 0, 17, 100, 631 },    // The Ruby Sanctum
+        };
+
+        // The creatures that start a fight whose kill is credited to something else: one of several bosses, a later
+        // phase, or a spell. By the credit's creature or spell.
+        std::unordered_map<uint32, std::vector<uint32>> const STARTERS =
+        {
+            { 12435, { 12557 } },                               // Razorgore: Grethok the Controller
+            { 11583, { 10162 } },                               // Nefarian: Lord Victor Nefarius
+            { 15083, { 15082, 15084, 15085 } },                 // Edge of Madness
+            { 15341, { 15391, 15392, 15389, 15390, 15386, 15388, 15385 } },     // Rajaxx: his officers' waves
+            { 15544, { 15511, 15543 } },                        // Silithid Royalty
+            { 15275, { 15276 } },                               // Twin Emperors
+            { 15727, { 15589 } },                               // C'Thun: the Eye
+            { 59450, { 16063, 16064, 16065, 30549, 351037, 351038, 351039, 351040 } },  // The Four Horsemen, and progression's
+            { 15928, { 15929, 15930 } },                        // Thaddius: Stalagg and Feugen
+            { 351000, { 351001, 351002 } },
+            { 16152, { 16151 } },                               // Attumen: Midnight
+            { 16812, { 17521, 17533, 17534, 17535, 17543, 17546, 17547, 18168 } },      // Opera
+            { 18831, { 18832, 18834, 18835, 18836 } },          // High King Maulgar
+            { 17257, { 17256 } },                               // Magtheridon: his channelers
+            { 19622, { 20060, 20062, 20063, 20064 } },          // Kael'thas: his advisors
+            { 22841, { 23421 } },                               // Shade of Akama: its channelers
+            { 23420, { 23418 } },                               // Reliquary of Souls: Essence of Suffering
+            { 23426, { 22949, 22950, 22951, 22952 } },          // The Illidari Council
+            { 24892, { 24850 } },                               // Kalecgos
+            { 25165, { 25166 } },                               // Eredar Twins
+            { 25840, { 25741 } },                               // M'uru
+            { 25315, { 25588 } },                               // Kil'jaeden: Hands of the Deceiver
+            { 65195, { 32857, 32867, 32927 } },                 // The Iron Council
+            { 64899, { 32845 } },                               // Hodir
+            { 64985, { 32865 } },                               // Thorim
+            { 65074, { 32906 } },                               // Freya
+            { 65184, { 32871 } },                               // Algalon
+            { 33288, { 33134 } },                               // Yogg-Saron: Sara
+            { 34797, { 34796, 34799, 35144 } },                 // Northrend Beasts
+            { 68184, { 34441, 34444, 34445, 34447, 34448, 34449, 34450, 34451, 34453, 34454, 34455, 34456, 34458, 34459,
+                       34460, 34461, 34463, 34465, 34466, 34467, 34468, 34469, 34470, 34471, 34472, 34473, 34474, 34475 } },   // Faction Champions
+            { 34496, { 34497 } },                               // Twin Val'kyr
+            { 37970, { 37972, 37973 } },                        // Blood Prince Council
+        };
+
+        // Fights without a boss to engage: the instance script says when they start and end.
+        struct StateFight { uint32 map, state, credit; };
+        std::vector<StateFight> const STATE_FIGHTS =
+        {
+            { 631, 2, 72959 },                                  // Icecrown Gunship Battle
+            { 631, 10, 72706 },                                 // Valithria Dreamwalker
         };
 
         struct RaidEvent
         {
-            enum { KILL, PULL, ENTERED, INSTANCE_REMOVED } type;
+            enum { KILL, PULL, STATE_START, STATE_END, ENTERED, INSTANCE_REMOVED } type;
             uint32 map = 0, instance = 0;
             uint8 difficulty = 0;
             uint32 encounter = 0;
@@ -98,6 +146,7 @@ namespace PlayerbotEPGP
             ObjectGuid boss;
             uint32 start = 0, end = 0;
             std::size_t raiders = 0, dead = 0;
+            bool byState = false;                                   // ends when the instance script says so
         };
         std::unordered_map<uint32, Pull> pulls;                     // by instance
 
@@ -120,6 +169,25 @@ namespace PlayerbotEPGP
             if (DungeonEncounterList const* list = sObjectMgr->GetDungeonEncounterList(mapId, Difficulty(difficulty)))
                 return list;
             return difficulty == 1 || difficulty == 3 ? sObjectMgr->GetDungeonEncounterList(mapId, Difficulty(0)) : nullptr;
+        }
+
+        // The encounter a creature belongs to: its credit, or one of the creatures that start it.
+        DungeonEncounterEntry const* EncounterOf(Map const* map, uint32 entry, uint32 original)
+        {
+            DungeonEncounterList const* list = Encounters(map->GetId(), uint8(map->GetDifficulty()));
+            if (!list)
+                return nullptr;
+            for (DungeonEncounter const* e : *list)
+            {
+                if (e->creditType == ENCOUNTER_CREDIT_KILL_CREATURE && (e->creditEntry == entry || e->creditEntry == original))
+                    return e->dbcEntry;
+                auto itr = STARTERS.find(e->creditEntry);
+                if (itr != STARTERS.end())
+                    for (uint32 const starter : itr->second)
+                        if (starter == entry || starter == original)
+                            return e->dbcEntry;
+            }
+            return nullptr;
         }
 
         // One record for normal and heroic: the encounter with the same index on the normal difficulty.
@@ -223,9 +291,20 @@ namespace PlayerbotEPGP
             instance.map = event.map;
             instance.lastActivity = Now();
             auto itr = pulls.find(event.instance);
-            if (itr != pulls.end() && !itr->second.end)
-                return;         // still in the same fight
+            if (itr != pulls.end())
+            {
+                if (!itr->second.end)
+                    return;     // still in the same fight
+                if (itr->second.encounter == event.encounter && Now() <= itr->second.end + VERDICT_DELAY)
+                {
+                    // Its next phase, a moment after the last one.
+                    itr->second.end = 0;
+                    itr->second.boss = event.boss;
+                    return;
+                }
+            }
             Pull pull;
+            pull.byState = event.type == RaidEvent::STATE_START;
             pull.map = event.map;
             pull.difficulty = event.difficulty;
             pull.encounter = event.encounter;
@@ -286,7 +365,7 @@ namespace PlayerbotEPGP
                     pull.raiders = std::max(pull.raiders, raiders.size());
                     pull.dead = std::max(pull.dead, dead);
                     Creature* boss = map->GetCreature(pull.boss);
-                    if (!fighting || (boss && boss->IsAlive() && !boss->IsInCombat()))
+                    if (!pull.byState && (!fighting || (boss && boss->IsAlive() && !boss->IsInCombat())))
                         pull.end = Now();
                 }
                 else if (Now() >= pull.end + VERDICT_DELAY)
@@ -360,7 +439,29 @@ namespace PlayerbotEPGP
         {
         public:
             RaidGlobalScript() : GlobalScript("PlayerbotEPGPRaidGlobalScript", {
-                GLOBALHOOK_ON_AFTER_UPDATE_ENCOUNTER_STATE, GLOBALHOOK_ON_INSTANCEID_REMOVED }) { }
+                GLOBALHOOK_ON_AFTER_UPDATE_ENCOUNTER_STATE, GLOBALHOOK_ON_BEFORE_SET_BOSS_STATE, GLOBALHOOK_ON_INSTANCEID_REMOVED }) { }
+
+            void OnBeforeSetBossState(uint32 id, EncounterState newState, EncounterState oldState, Map* map) override
+            {
+                if (!Enabled || !map || !map->IsRaid() || (newState == IN_PROGRESS) == (oldState == IN_PROGRESS))
+                    return;
+                for (StateFight const& fight : STATE_FIGHTS)
+                {
+                    if (fight.map != map->GetId() || fight.state != id)
+                        continue;
+                    DungeonEncounterList const* list = Encounters(map->GetId(), uint8(map->GetDifficulty()));
+                    if (!list)
+                        return;
+                    for (DungeonEncounter const* e : *list)
+                        if (e->creditType == ENCOUNTER_CREDIT_CAST_SPELL && e->creditEntry == fight.credit)
+                        {
+                            std::lock_guard<std::mutex> guard(eventLock);
+                            events.push_back({ newState == IN_PROGRESS ? RaidEvent::STATE_START : RaidEvent::STATE_END, map->GetId(),
+                                map->GetInstanceId(), uint8(map->GetDifficulty()), e->dbcEntry->id, {} });
+                            return;
+                        }
+                }
+            }
 
             void OnAfterUpdateEncounterState(Map* map, EncounterCreditType type, uint32 creditEntry, Unit* /*source*/, Difficulty /*difficulty*/,
                 std::list<DungeonEncounter const*> const* encounters, uint32 /*dungeonCompleted*/, bool /*updated*/) override
@@ -395,18 +496,12 @@ namespace PlayerbotEPGP
                 Map* map = unit->FindMap();
                 if (!map || !map->IsRaid())
                     return;
-                DungeonEncounterList const* encounters = Encounters(map->GetId(), uint8(map->GetDifficulty()));
-                if (!encounters)
-                    return;
                 // Difficulty entries count as the creature they're a version of.
-                uint32 const entry = unit->GetEntry(), original = unit->ToCreature()->GetOriginalEntry();
-                for (DungeonEncounter const* e : *encounters)
-                    if (e->creditType == ENCOUNTER_CREDIT_KILL_CREATURE && (e->creditEntry == entry || e->creditEntry == original))
-                    {
-                        std::lock_guard<std::mutex> guard(eventLock);
-                        events.push_back({ RaidEvent::PULL, map->GetId(), map->GetInstanceId(), uint8(map->GetDifficulty()), e->dbcEntry->id, unit->GetGUID() });
-                        return;
-                    }
+                if (DungeonEncounterEntry const* encounter = EncounterOf(map, unit->GetEntry(), unit->ToCreature()->GetOriginalEntry()))
+                {
+                    std::lock_guard<std::mutex> guard(eventLock);
+                    events.push_back({ RaidEvent::PULL, map->GetId(), map->GetInstanceId(), uint8(map->GetDifficulty()), encounter->id, unit->GetGUID() });
+                }
             }
         };
     }
@@ -537,10 +632,8 @@ namespace PlayerbotEPGP
             Creature* creature = map->GetCreature(source);
             uint32 const entry = creature ? creature->GetEntry() : source.GetEntry();
             uint32 const original = creature ? creature->GetOriginalEntry() : entry;
-            if (DungeonEncounterList const* list = Encounters(map->GetId(), uint8(map->GetDifficulty())))
-                for (DungeonEncounter const* e : *list)
-                    if (e->creditType == ENCOUNTER_CREDIT_KILL_CREATURE && (e->creditEntry == entry || e->creditEntry == original))
-                        return EncounterName(e->dbcEntry->id);
+            if (DungeonEncounterEntry const* encounter = EncounterOf(map, entry, original))
+                return EncounterName(encounter->id);
             // One of several bosses of an encounter: the one that was just killed.
             auto itr = instances.find(map->GetInstanceId());
             if (creature && (creature->IsDungeonBoss() || creature->isWorldBoss()) && itr != instances.end() && !itr->second.lastKill.empty())
@@ -601,8 +694,14 @@ namespace PlayerbotEPGP
                     instance.warnAt = Now() + WARN_DELAY;
                 }
             }
-            else if (event.type == RaidEvent::PULL)
+            else if (event.type == RaidEvent::PULL || event.type == RaidEvent::STATE_START)
                 Pulled(event);
+            else if (event.type == RaidEvent::STATE_END)
+            {
+                auto itr = pulls.find(event.instance);
+                if (itr != pulls.end() && itr->second.byState && !itr->second.end)
+                    itr->second.end = Now();
+            }
             else if (Map* map = sMapMgr->FindMap(event.map, event.instance))
                 Killed(event, map);
         }
