@@ -11,13 +11,17 @@
  */
 
 #include "PlayerbotEPGP.h"
+#include "AiFactory.h"
+#include "DBCStores.h"
 #include "DatabaseEnv.h"
 #include "Field.h"
 #include "ItemTemplate.h"
 #include "Log.h"
 #include "ObjectMgr.h"
 #include "QueryResult.h"
+#include "Player.h"
 #include "SharedDefines.h"
+#include <algorithm>
 #include <cmath>
 #include <unordered_set>
 
@@ -36,6 +40,27 @@ namespace PlayerbotEPGP
         {
             return uint64(item) << 16 | uint64(classId) << 8 | uint64(tree) << 4 | expansion;
         }
+
+        // Talents that tell the second build of a tree from the first, as Journal: Gear Guide does. By their first rank.
+        struct BuildTalent { uint8 classId, tree; uint32 spell; };
+        constexpr BuildTalent BUILD_TALENTS[] =
+        {
+            { CLASS_WARRIOR, 1, 46917 },                        // Titan's Grip
+            { CLASS_DEATH_KNIGHT, 0, 49145 },                   // Spell Deflection: a tank
+            { CLASS_SHAMAN, 1, 30798 },                         // Dual Wield
+            { CLASS_DRUID, 1, 57878 },                          // Natural Reaction: a bear
+        };
+
+        bool HasAnyRank(Player* player, uint32 firstRank)
+        {
+            TalentSpellPos const* pos = GetTalentSpellPos(firstRank);
+            TalentEntry const* talent = pos ? sTalentStore.LookupEntry(pos->talent_id) : nullptr;
+            return talent && std::any_of(talent->RankID.begin(), talent->RankID.end(),
+                [&](uint32 spell) { return spell && player->HasTalent(spell, player->GetActiveSpec()); });
+        }
+
+        // The number a list goes by: its tree, or past those for the tree's second build.
+        uint8 ListOf(uint8 tree, bool second) { return second ? tree + 3 : tree; }
 
         uint32 SlotOf(uint32 inventoryType)
         {
@@ -68,17 +93,26 @@ namespace PlayerbotEPGP
                 tokens[f[0].Get<uint32>()] = { f[1].Get<uint8>(), f[2].Get<uint32>(), f[3].Get<uint32>() };
             } while (result->NextRow());
 
-        if (QueryResult result = WorldDatabase.Query("SELECT `class`, `tree`, `expansion`, `item` FROM `mod_playerbot_epgp_bis`"))
+        if (QueryResult result = WorldDatabase.Query("SELECT `class`, `tree`, `build`, `expansion`, `item` FROM `mod_playerbot_epgp_bis`"))
             do
             {
                 Field* f = result->Fetch();
-                uint8 const classId = f[0].Get<uint8>(), tree = f[1].Get<uint8>(), expansion = f[2].Get<uint8>();
-                uint32 const item = f[3].Get<uint32>();
+                uint8 const classId = f[0].Get<uint8>(), tree = ListOf(f[1].Get<uint8>(), f[2].Get<uint8>() != 0), expansion = f[3].Get<uint8>();
+                uint32 const item = f[4].Get<uint32>();
                 bis.insert(Key(item, classId, tree, expansion));
                 if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(item))
                     if (proto->ItemSet)
                         bisTier.insert(TierKey(proto->InventoryType, proto->ItemLevel, classId, tree, expansion));
             } while (result->NextRow());
+
+        for (BuildTalent const& build : BUILD_TALENTS)
+        {
+            TalentSpellPos const* pos = GetTalentSpellPos(build.spell);
+            TalentEntry const* talent = pos ? sTalentStore.LookupEntry(pos->talent_id) : nullptr;
+            if (!talent || talent->TalentTab != GetTalentTabPages(build.classId)[build.tree])
+                LOG_ERROR("module", "mod-playerbot-epgp: talent {} isn't in tree {} of class {}: that tree's best in slot lists can't be told apart",
+                    build.spell, build.tree, build.classId);
+        }
 
         LOG_INFO("server.loading", ">> mod-playerbot-epgp: loaded {} tokens and {} best in slot entries", tokens.size(), bis.size());
     }
@@ -160,21 +194,30 @@ namespace PlayerbotEPGP
         return std::max<uint32>(1, uint32(std::lround(cost)));
     }
 
-    bool IsBestInSlot(ItemTemplate const* proto, uint8 classId, uint8 tree, uint8 expansion)
+    uint8 BestInSlotList(Player* player)
     {
-        if (bis.contains(Key(proto->ItemId, classId, tree, expansion)))
+        uint8 const tree = AiFactory::GetPlayerSpecTab(player);
+        for (BuildTalent const& build : BUILD_TALENTS)
+            if (build.classId == player->getClass() && build.tree == tree)
+                return ListOf(tree, HasAnyRank(player, build.spell));
+        return tree;
+    }
+
+    bool IsBestInSlot(ItemTemplate const* proto, uint8 classId, uint8 list, uint8 expansion)
+    {
+        if (bis.contains(Key(proto->ItemId, classId, list, expansion)))
             return true;
         Token const* token = GetToken(proto->ItemId);
         if (!token)
             return false;
         if (token->reward)
-            return bis.contains(Key(token->reward, classId, tree, expansion));
+            return bis.contains(Key(token->reward, classId, list, expansion));
         if (!(proto->AllowableClass & (1 << (classId - 1))))
             return false;
         if (!AnyTierSlot(token->slot))
-            return bisTier.contains(TierKey(token->slot, token->itemLevel, classId, tree, expansion));
+            return bisTier.contains(TierKey(token->slot, token->itemLevel, classId, list, expansion));
         for (uint32 slot : { INVTYPE_HEAD, INVTYPE_SHOULDERS, INVTYPE_CHEST, INVTYPE_LEGS, INVTYPE_HANDS })
-            if (bisTier.contains(TierKey(slot, token->itemLevel, classId, tree, expansion)))
+            if (bisTier.contains(TierKey(slot, token->itemLevel, classId, list, expansion)))
                 return true;
         return false;
     }

@@ -30,6 +30,9 @@ TREES = {
     "DRUID_BALANCE": [0], "DRUID_CAT": [1], "DRUID_BEAR": [1], "DRUID_RESTO": [2],
     "DEATHKNIGHT_BLOOD": [0], "DEATHKNIGHT_TANK": [0], "DEATHKNIGHT_FROST": [1], "DEATHKNIGHT_UNHOLY": [2],
 }
+# Two builds of one tree: the second is told by a talent the first doesn't take (G.ROLE_TALENT in the addon's
+# Engine.lua, BUILD_TALENTS in PlayerbotEPGPPrices.cpp).
+SECOND_BUILD = {"DRUID_BEAR", "WARRIOR_FURY_TG", "SHAMAN_ENH_DW", "DEATHKNIGHT_TANK"}
 ROW = re.compile(r'^(\w+):\w+:(\w+):(L\d+:S\d+):R0 \w+ step\d+ (\d+) "(.*?)" .*role="bis"')
 
 
@@ -54,29 +57,31 @@ def main():
         trees = TREES[profile]
         seen.add(profile)
         for tree in trees[expansion] if isinstance(trees, dict) else trees:
-            rows.add((CLASSES[cls], tree, expansion, item))
+            rows.add((CLASSES[cls], tree, int(profile in SECOND_BUILD), expansion, item))
     missing = set(TREES) - seen
     if missing:
         sys.exit(f"no final list for {', '.join(sorted(missing))}")
 
     out = pathlib.Path(__file__).resolve().parent.parent / "data/sql/db-world/mod_playerbot_epgp_bis.sql"
     groups = {}
-    for cls, tree, expansion, item in sorted(rows):
-        groups.setdefault((cls, tree, expansion), []).append(item)
+    for cls, tree, build, expansion, item in sorted(rows):
+        groups.setdefault((cls, tree, build, expansion), []).append(item)
     text = """-- mod-playerbot-epgp: best in slot at the end of each expansion, per class and talent tree (from 0).
+-- build is 1 for the second build of a tree that has two: Bear, Titan's Grip, Dual Wield and Blood tanks.
 -- Exported from Journal: Gear Guide by tools/export_bis.py: don't edit by hand.
-CREATE TABLE IF NOT EXISTS `mod_playerbot_epgp_bis` (
+DROP TABLE IF EXISTS `mod_playerbot_epgp_bis`;
+CREATE TABLE `mod_playerbot_epgp_bis` (
     `class` TINYINT UNSIGNED NOT NULL,
     `tree` TINYINT UNSIGNED NOT NULL,
+    `build` TINYINT UNSIGNED NOT NULL,
     `expansion` TINYINT UNSIGNED NOT NULL,
     `item` INT UNSIGNED NOT NULL,
-    PRIMARY KEY (`class`, `tree`, `expansion`, `item`)
+    PRIMARY KEY (`class`, `tree`, `build`, `expansion`, `item`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-DELETE FROM `mod_playerbot_epgp_bis`;
-INSERT INTO `mod_playerbot_epgp_bis` (`class`, `tree`, `expansion`, `item`) VALUES
+INSERT INTO `mod_playerbot_epgp_bis` (`class`, `tree`, `build`, `expansion`, `item`) VALUES
 """
-    text += ",\n".join(", ".join(f"({c}, {t}, {e}, {i})" for i in items) for (c, t, e), items in sorted(groups.items()))
+    text += ",\n".join(", ".join(f"({c}, {t}, {b}, {e}, {i})" for i in items) for (c, t, b, e), items in sorted(groups.items()))
     out.write_text(text + ";\n", encoding="utf-8", newline="\n")
     print(f"{out.name}: {len(rows)} entries, {len(groups)} lists")
 

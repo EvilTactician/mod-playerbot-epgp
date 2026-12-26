@@ -121,8 +121,6 @@ namespace PlayerbotEPGP
 
         // --- what a bot wants -----------------------------------------------------------------------
 
-        uint8 TreeOf(Player* player) { return AiFactory::GetPlayerSpecTab(player); }
-
         Use UseOf(Player* player, ItemTemplate const* proto)
         {
             uint32 const slot = proto->InventoryType;
@@ -308,7 +306,7 @@ namespace PlayerbotEPGP
                 Player* bot = ObjectAccessor::FindPlayer(guid);
                 if (!bot || !roll->CanPlayerNeed(guid))
                     continue;
-                bool const bis = IsBestInSlot(proto, bot->getClass(), TreeOf(bot), t.expansion);
+                bool const bis = IsBestInSlot(proto, bot->getClass(), BestInSlotList(bot), t.expansion);
                 if (Wants(bot, t, proto, bis))
                     t.botBids[guid] = bis ? BID_BIS : BID_MAIN;
             }
@@ -374,7 +372,7 @@ namespace PlayerbotEPGP
                 }
                 RollVote const vote = VoteOf(roll, guid);
                 if (vote == NEED)
-                    bids.push_back(MakeBid(t, player, IsBestInSlot(proto, player->getClass(), TreeOf(player), t.expansion) ? BID_BIS : BID_MAIN));
+                    bids.push_back(MakeBid(t, player, IsBestInSlot(proto, player->getClass(), BestInSlotList(player), t.expansion) ? BID_BIS : BID_MAIN));
                 else if (vote == GREED)
                     bids.push_back(MakeBid(t, player, BID_OFFSPEC));
             }
@@ -437,7 +435,7 @@ namespace PlayerbotEPGP
             ForAddonPlayers(group, [&](Player* player)
             {
                 // What this player's Need would count for.
-                bool const bis = IsBestInSlot(proto, player->getClass(), TreeOf(player), t.expansion);
+                bool const bis = IsBestInSlot(proto, player->getClass(), BestInSlotList(player), t.expansion);
                 Bid const mine = MakeBid(t, player, bis ? BID_BIS : BID_MAIN);
                 bool const guest = mine.guest;
                 SendAddon(player, Acore::StringFormat("ROLL:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{:.2f}:{:.2f}", t.id, t.item, t.random, t.approval ? t.approvalEnd ? "A" : "Q" : "O",

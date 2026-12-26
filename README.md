@@ -1,10 +1,10 @@
-# mod-playerbot-epgp 0.1.6-alpha
+# mod-playerbot-epgp 0.1.7-alpha
 
 <div align="center">
 
 ![Interface Version](https://img.shields.io/badge/Interface-30300-blue)
 ![WoW Version](https://img.shields.io/badge/WoW-3.3.5a-orange)
-[![Version](https://img.shields.io/badge/Version-0.1.6--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
+[![Version](https://img.shields.io/badge/Version-0.1.7--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 </div>
@@ -78,7 +78,9 @@ its points to someone else, change or refund its cost, or charge it as off-spec.
 ## Best in slot lists
 
 They come from [Journal: Gear Guide](https://github.com/EvilTactician/JournalGearGuide), which you don't need
-to have installed. After a change there, `python3 tools/export_bis.py <JournalGearGuide folder>` writes them
+to have installed. There is one per talent tree, and two where a tree has two builds, told apart by the same talent
+as in the Gear Guide: Cat and Bear, damage and tank Blood, Fury with and without Titan's Grip, Enhancement with and
+without Dual Wield. After a change there, `python3 tools/export_bis.py <JournalGearGuide folder>` writes them
 to `data/sql/db-world/mod_playerbot_epgp_bis.sql` again. That needs a server restart, not a build.
 
 ## Uninstalling

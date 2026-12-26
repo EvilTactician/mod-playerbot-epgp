@@ -213,7 +213,9 @@ namespace PlayerbotEPGP
     uint8 ItemExpansion(ItemTemplate const* proto);
     float SlotFactor(uint32 inventoryType, uint8 classId, Use use);
     uint32 BaseItemLevel(uint8 expansion);
-    bool IsBestInSlot(ItemTemplate const* proto, uint8 classId, uint8 tree, uint8 expansion);
+    // Which of the class's best in slot lists is the player's: by talent tree, and a talent where a tree has two builds.
+    uint8 BestInSlotList(Player* player);
+    bool IsBestInSlot(ItemTemplate const* proto, uint8 classId, uint8 list, uint8 expansion);
 
     // --- raids (PlayerbotEPGPRaids.cpp) ---
 

@@ -328,7 +328,7 @@ namespace PlayerbotEPGP
             uint32 const cost = GetCost(proto, expansion, player->getClass(), use);
             SendAddon(player, Acore::StringFormat("P:{}:{}:{}:{}", itemId, cost,
                 std::max<uint32>(1, uint32(std::lround(cost * config.offspecPercent / 100.0f))),
-                IsBestInSlot(proto, player->getClass(), AiFactory::GetPlayerSpecTab(player), expansion) ? 1 : 0));
+                IsBestInSlot(proto, player->getClass(), BestInSlotList(player), expansion) ? 1 : 0));
         }
 
         // The answer to the client's own creature query, sent without it having asked: without the record it can't
