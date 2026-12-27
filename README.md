@@ -68,7 +68,7 @@ is turned off, rolls simply go back to normal.
 - AzerothCore with [mod-playerbots](https://github.com/mod-playerbots/mod-playerbots)
 - The **PlayerbotEPGP** addon in this repo, for the live bid list, the approval window and GP on item
   tooltips. Without it the module still works, and says who won in chat.
-- [DragonUI](https://github.com/EvilTactician/wow-addon-DragonUI) for the guild window's Raid Standings,
+- [DragonUI](https://github.com/EvilTactician/wow-addon-DragonUI) 3.3.0 or newer for the guild window's Raid Standings,
   Loot Log and Raid Progress tabs, and the officers' menus in them.
 
 It works with [mod-individual-progression](https://github.com/Grimfeather/mod-individual-progression) (the
