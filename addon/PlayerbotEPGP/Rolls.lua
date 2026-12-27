@@ -164,7 +164,9 @@ end
 
 local function footer(roll)
 	if roll.winner then
-		return string.format("|cffffd100%s wins it|r%s.", roll.winner, (roll.gp or 0) > 0 and (" for " .. roll.gp .. " GP") or "")
+		-- Someone else than the first in line: an officer's choice.
+		local assigned = roll.bids[1] and roll.bids[1].name ~= roll.winner
+		return string.format("|cffffd100%s %s|r%s.", roll.winner, assigned and "was assigned it" or "wins it", (roll.gp or 0) > 0 and (" for " .. roll.gp .. " GP") or "")
 	elseif roll.decided then
 		return roll.keeper and string.format("Nobody wanted it. Kept for %s.", decider(roll.keeper)) or "Nobody wanted it."
 	elseif roll.approval then

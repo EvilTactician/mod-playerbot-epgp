@@ -686,13 +686,25 @@ namespace PlayerbotEPGP
             for (Bid const& bid : bids)
                 if (!next && bid.guid != winner->guid && (bid.kind == BID_OFFSPEC) == (winner->kind == BID_OFFSPEC))
                     next = &bid;
-            std::string text = Acore::StringFormat("{} wins {}", player->GetName(), ItemLink(proto));
+            // An officer may pick someone who wasn't first in line.
+            Bid const* passedOver = !bids.empty() && bids.front().guid != winner->guid ? &bids.front() : nullptr;
+            std::string text = Acore::StringFormat("{} {} {}", player->GetName(), passedOver ? "was assigned" : "wins", ItemLink(proto));
             if (winner->guest)
                 text += " (not in the guild, and no member wanted it)";
             else
                 text += Acore::StringFormat(" for {} GP{}. Priority {:.2f}{}", gp, winner->kind == BID_OFFSPEC ? " (off-spec)" : "",
                     winner->effective, winner->kind == BID_BIS ? " (best in slot)" : "");
-            if (next)
+            if (passedOver)
+            {
+                std::string const name = NameOf(passedOver->guid);
+                if (std::abs(passedOver->effective - winner->effective) < 0.005f)
+                    text += Acore::StringFormat(", the same as {}", name);
+                else if (passedOver->effective > winner->effective)
+                    text += Acore::StringFormat(", which was lower than {} with {:.2f}", name, passedOver->effective);
+                else
+                    text += Acore::StringFormat(", but {} was first in line with {:.2f}", name, passedOver->effective);
+            }
+            else if (next)
                 text += Acore::StringFormat(", next was {} with {:.2f}", NameOf(next->guid), next->effective);
             TellRaid(group, text + ".");
             ForAddonPlayers(group, [&](Player* p)
