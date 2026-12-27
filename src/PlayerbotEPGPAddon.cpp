@@ -624,6 +624,8 @@ namespace PlayerbotEPGP
         c.bisPercent = sConfigMgr->GetOption<uint32>("PlayerbotEPGP.BestInSlotBonus", c.bisPercent);
         c.decayPercent = std::min<uint32>(99, sConfigMgr->GetOption<uint32>("PlayerbotEPGP.WeeklyDecay", c.decayPercent));
         c.rollSeconds = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("PlayerbotEPGP.Loot.RollSeconds", c.rollSeconds), 10, 300);
+        // The core's own timer can be made longer, not shorter.
+        c.otherRollSeconds = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("PlayerbotEPGP.Loot.OtherRollSeconds", c.otherRollSeconds), 60, 300);
         c.approval = std::min<uint32>(APPROVAL_EPIC, sConfigMgr->GetOption<uint32>("PlayerbotEPGP.Loot.Approval", c.approval));
         c.approvalSeconds = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("PlayerbotEPGP.Loot.ApprovalSeconds", c.approvalSeconds), 15, 600);
         c.logKeep = sConfigMgr->GetOption<uint32>("PlayerbotEPGP.Loot.LogSize", c.logKeep);

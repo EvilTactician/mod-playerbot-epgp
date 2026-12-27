@@ -92,12 +92,14 @@ namespace PlayerbotEPGP
 
         std::unordered_map<ObjectGuid::LowType, std::unordered_set<uint32>> mailed;
 
-        // An EPGP raid's other rolls, for blues, greens and what isn't gear, by item: the core's own, with the same time
-        // to choose.
+        // Rolls that stay the core's own, only with more time, by item: an EPGP raid's blues, greens and what isn't gear,
+        // and all group loot EPGP has no part in.
         struct PlainRoll
         {
             uint32 group = 0, map = 0, instance = 0;
             int64 started = 0;
+            uint32 seconds = 0;
+            bool raid = false;                          // in an EPGP raid
             bool timed = false;
             std::unordered_set<ObjectGuid> noNeed;      // players of a class that can't use it
             void const* stripped = nullptr;
@@ -516,6 +518,13 @@ namespace PlayerbotEPGP
             });
         }
 
+        // The officer's own rolls come first: approvals start once those are answered or over.
+        bool StillChoosing(Group* group, ObjectGuid officer)
+        {
+            std::vector<Roll const*> const open = group->GetRolls();
+            return std::any_of(open.begin(), open.end(), [&](Roll const* roll) { return roll->isValid() && VoteOf(roll, officer) == NOT_EMITED_YET; });
+        }
+
         void TellRaid(Group* group, std::string const& text)
         {
             if (!GetConfig().announce)
@@ -561,11 +570,11 @@ namespace PlayerbotEPGP
         }
 
         // Still on the corpse: after a long decision a lesser boss's would be gone the next moment.
-        void KeepCorpse(Map* map, ObjectGuid source)
+        void KeepCorpse(Map* map, ObjectGuid source, uint32 seconds = CORPSE_SECONDS)
         {
             if (Creature* creature = map->GetCreature(source))
-                if (creature->isDead() && creature->GetCorpseDelay() < CORPSE_SECONDS)
-                    creature->SetCorpseRemoveTime(CORPSE_SECONDS);
+                if (creature->isDead() && creature->GetCorpseDelay() < seconds)
+                    creature->SetCorpseRemoveTime(seconds);
         }
 
         // An epic everyone passed on is kept for the raid leader, or for an officer when the leader is a bot or not
@@ -582,7 +591,7 @@ namespace PlayerbotEPGP
                 auto itr = rolls.find(itemGuid);
                 if (itr != rolls.end())
                     t = &itr->second;
-                else if (!plainRolls.contains(itemGuid))
+                else if (auto plain = plainRolls.find(itemGuid); plain == plainRolls.end() || !plain->second.raid)
                     return;
             }
             if (t && t->leftFor)
@@ -784,7 +793,7 @@ namespace PlayerbotEPGP
             // However many items are in line, their corpse and the core's timer wait.
             ExtendTimer(roll, t.map, t.instance, APPROVAL_HOLD_MS);
             Player* approver = ObjectAccessor::FindPlayer(t.approver);
-            if (!t.approvalEnd && approver && !SomethingBeingDecided(t))
+            if (!t.approvalEnd && approver && !SomethingBeingDecided(t) && !StillChoosing(group, t.approver))
             {
                 t.approvalEnd = now + int64(GetConfig().approvalSeconds) * IN_MILLISECONDS;
                 t.resend = true;
@@ -808,9 +817,9 @@ namespace PlayerbotEPGP
         // --- packets --------------------------------------------------------------------------------
 
         // For the game's window, in milliseconds.
-        uint32 TimeLeft(int64 started)
+        uint32 TimeLeft(int64 started, uint32 seconds)
         {
-            return uint32(std::max<int64>(1000, started + int64(GetConfig().rollSeconds) * IN_MILLISECONDS - NowMs()));
+            return uint32(std::max<int64>(1000, started + int64(seconds) * IN_MILLISECONDS - NowMs()));
         }
 
         // One packet may go to several players, so a Need taken out is put back for the next one.
@@ -836,35 +845,38 @@ namespace PlayerbotEPGP
             ObjectGuid const itemGuid(packet.read<uint64>(0));
             uint32 const mapId = packet.read<uint32>(8), itemId = packet.read<uint32>(16);
             Map* map = player->FindMap();
-            if (!map || !map->IsRaid() || map->GetId() != mapId || !player->GetGroup())
+            if (!map || map->GetId() != mapId || !player->GetGroup())
                 return;
             ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
+            uint32 const guildId = map->IsRaid() ? GetRaidGuild(map) : 0;
+            RaidInfo const* raid = guildId ? FindRaid(mapId, uint8(map->GetDifficulty())) : nullptr;
 
             std::lock_guard<std::mutex> guard(rollLock);
-            if (!IsEPGPItem(proto))
+            auto itr = rolls.find(itemGuid);
+            auto plain = plainRolls.find(itemGuid);
+            // What a roll started as, it stays, also when it's sent again after a relog.
+            if (plain != plainRolls.end() || (itr == rolls.end() && (!raid || !IsEPGPItem(proto))))
             {
-                auto itr = plainRolls.find(itemGuid);
-                if (itr == plainRolls.end())
+                if (plain == plainRolls.end())
                 {
-                    if (!GetRaidGuild(map))
+                    uint32 const seconds = guildId ? GetConfig().rollSeconds : GetConfig().otherRollSeconds;
+                    if (!guildId && seconds <= CORE_ROLL_SECONDS)
                         return;
-                    itr = plainRolls.emplace(itemGuid, PlainRoll{ uint32(player->GetGroup()->GetGUID().GetCounter()), mapId,
-                        map->GetInstanceId(), NowMs() }).first;
+                    plain = plainRolls.emplace(itemGuid, PlainRoll{ uint32(player->GetGroup()->GetGUID().GetCounter()), mapId,
+                        map->GetInstanceId(), NowMs(), seconds, guildId != 0 }).first;
                 }
-                if (GetConfig().rollSeconds > CORE_ROLL_SECONDS)
-                    packet.put<uint32>(32, TimeLeft(itr->second.started));
+                PlainRoll& p = plain->second;
+                if (p.seconds > CORE_ROLL_SECONDS)
+                    packet.put<uint32>(32, TimeLeft(p.started, p.seconds));
+                if (!p.raid)
+                    return;
                 if (!IsBot(player) && proto && !ClassAllowed(player, proto))
-                    itr->second.noNeed.insert(player->GetGUID());
-                LimitNeed(packet, itr->second.stripped, itr->second.noNeed.contains(player->GetGUID()));
+                    p.noNeed.insert(player->GetGUID());
+                LimitNeed(packet, p.stripped, p.noNeed.contains(player->GetGUID()));
                 return;
             }
-            auto itr = rolls.find(itemGuid);
             if (itr == rolls.end())
             {
-                uint32 const guildId = GetRaidGuild(map);
-                RaidInfo const* raid = FindRaid(mapId, uint8(map->GetDifficulty()));
-                if (!guildId || !raid)
-                    return;
                 TrackedRoll t;
                 t.id = itemGuid.GetCounter();
                 t.group = player->GetGroup()->GetGUID().GetCounter();
@@ -884,7 +896,7 @@ namespace PlayerbotEPGP
             t.eligible.insert(player->GetGUID());
 
             // The game's window shows this time, and Need only for who can use the item.
-            packet.put<uint32>(32, TimeLeft(t.started));
+            packet.put<uint32>(32, TimeLeft(t.started, GetConfig().rollSeconds));
             LimitNeed(packet, t.stripped, !IsBot(player) && !CanUse(player, proto));
         }
 
@@ -965,8 +977,12 @@ namespace PlayerbotEPGP
                 itr->second.timed = true;
                 for (ObjectGuid guid : itr->second.noNeed)
                     roll->DisallowNeed(guid);
-                if (GetConfig().rollSeconds > CORE_ROLL_SECONDS)
-                    ExtendTimer(roll, itr->second.map, itr->second.instance, GetConfig().rollSeconds * IN_MILLISECONDS);
+                if (itr->second.seconds > CORE_ROLL_SECONDS)
+                    ExtendTimer(roll, itr->second.map, itr->second.instance, itr->second.seconds * IN_MILLISECONDS);
+                // An ordinary corpse lasts a minute: what nobody wanted would be gone the moment the roll is over.
+                if (!itr->second.raid)
+                    if (Map* map = sMapMgr->FindMap(itr->second.map, itr->second.instance))
+                        KeepCorpse(map, roll->getLoot()->sourceWorldObjectGUID, itr->second.seconds + MINUTE);
             }
             ++itr;
         }

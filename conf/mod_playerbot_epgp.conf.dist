@@ -114,14 +114,19 @@ PlayerbotEPGP.WeeklyDecay = 0
 #                     player has chosen. Above 60, blue and green items in the same raids get it too.
 #        Default:     180
 #
+#    PlayerbotEPGP.Loot.OtherRollSeconds
+#        Description: The same for all other group loot, 60 to 300: dungeons, the open world and raids
+#                     EPGP isn't used in. Only the time changes there.
+#        Default:     60, as without this module
+#
 #    PlayerbotEPGP.Loot.Approval
 #        Description: Items the raid leader hands out by hand, for guilds that haven't chosen in the
 #                     Raid Standings tab. 0 off, 1 legendary or better, 2 epic or better.
 #        Default:     1
 #
 #    PlayerbotEPGP.Loot.ApprovalSeconds
-#        Description: Seconds the raid leader has per item: they come up one at a time. After that the
-#                     highest priority gets the item.
+#        Description: Seconds the raid leader has per item: they come up one at a time, once the raid
+#                     leader has made their own choices. After that the highest priority gets the item.
 #        Default:     120
 #
 #    PlayerbotEPGP.Loot.LogSize
@@ -130,6 +135,7 @@ PlayerbotEPGP.WeeklyDecay = 0
 #        Default:     1000
 
 PlayerbotEPGP.Loot.RollSeconds = 180
+PlayerbotEPGP.Loot.OtherRollSeconds = 60
 PlayerbotEPGP.Loot.Approval = 1
 PlayerbotEPGP.Loot.ApprovalSeconds = 120
 PlayerbotEPGP.Loot.LogSize = 1000

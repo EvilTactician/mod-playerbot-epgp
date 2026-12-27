@@ -89,6 +89,7 @@ namespace PlayerbotEPGP
         uint32 bisPercent = 50;
         uint32 decayPercent = 0;        // per raid week, 0 = off
         uint32 rollSeconds = 180;
+        uint32 otherRollSeconds = 60;   // group loot EPGP has no part in, 60 = as the core has it
         uint32 approval = APPROVAL_LEGENDARY;           // for guilds that haven't chosen
         uint32 approvalSeconds = 120;
         uint32 logKeep = 1000;          // per guild and expansion, 0 = everything
