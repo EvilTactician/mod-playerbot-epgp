@@ -11,6 +11,8 @@ local ICON = 26
 local ROW_H = 14
 local ROWS = 5              -- bidders listed before "+N more"
 local KEEP_DECIDED = 15     -- seconds a decided item stays listed
+local MANY = 4              -- with more items than this, those that don't need you shrink to one line
+local LINE_H = 22
 local STALE = 20            -- seconds past its time a roll is dropped if the server went quiet
 
 local GREEN, BLUE, RED, ORANGE = "|cff40ff40", "|cff66bbff", "|cffff4040", "|cffff8000"
@@ -27,6 +29,7 @@ EPGP.rolls = rolls
 local cards = {}
 local holder, approval
 local refresh, refreshApproval
+local busy = false          -- many items at once: stays so until the list is empty, so nothing jumps open
 
 local function me() return UnitName("player") end
 
@@ -111,15 +114,51 @@ local function newCard()
 	backdrop(card)
 	card:EnableMouse(true)
 	card:RegisterForDrag("LeftButton")
-	card:SetScript("OnDragStart", function() holder:StartMoving() end)
+	card:SetScript("OnMouseDown", function(self) self.dragged = nil end)
+	card:SetScript("OnDragStart", function(self)
+		self.dragged = true
+		holder:StartMoving()
+	end)
+	card:SetScript("OnMouseUp", function(self, button)
+		local roll = rolls[self.id]
+		if button ~= "LeftButton" or self.dragged or not roll or not self.canShrink then return end
+		roll.open = not roll.open
+		GameTooltip:Hide()
+		refresh()
+	end)
 	card:SetScript("OnDragStop", function()
 		holder:StopMovingOrSizing()
 		local left, bottom = holder:GetLeft(), holder:GetBottom()
 		PlayerbotEPGPDB.rolls = { left, bottom }
 		holder:SetUserPlaced(false)
 	end)
-	card:SetScript("OnEnter", itemTooltip)
+	card:SetScript("OnEnter", function(self)
+		itemTooltip(self)
+		if self.item and self.canShrink then
+			GameTooltip:AddLine(self.line:IsShown() and "Click to see who wants it" or "Click to shrink to one line", 0, 1, 0)
+			GameTooltip:Show()
+		end
+	end)
 	card:SetScript("OnLeave", GameTooltip_Hide)
+	-- The one-line version.
+	card.line = CreateFrame("Frame", nil, card)
+	card.line:SetAllPoints(card)
+	card.line.icon = card.line:CreateTexture(nil, "ARTWORK")
+	card.line.icon:SetWidth(14)
+	card.line.icon:SetHeight(14)
+	card.line.icon:SetPoint("LEFT", card.line, "LEFT", PAD, 0)
+	card.line.state = text(card.line, nil, "RIGHT")
+	card.line.state:SetPoint("RIGHT", card.line, "RIGHT", -PAD, 0)
+	card.line.title = text(card.line, "GameFontNormalSmall")
+	card.line.title:SetHeight(12)
+	card.line.title:SetPoint("LEFT", card.line.icon, "RIGHT", 6, 0)
+	card.line.title:SetPoint("RIGHT", card.line.state, "LEFT", -6, 0)
+
+	-- The full version.
+	local outer = card
+	card = CreateFrame("Frame", nil, outer)
+	card:SetAllPoints(outer)
+	outer.full = card
 	card.icon = card:CreateTexture(nil, "ARTWORK")
 	card.icon:SetWidth(ICON)
 	card.icon:SetHeight(ICON)
@@ -142,7 +181,7 @@ local function newCard()
 	card.tie:SetText(ORANGE .. "Tied for priority, resorting to random pick.|r")
 	card.foot = text(card, "GameFontDisableSmall")
 	card.foot:SetWidth(WIDTH - 2 * PAD)
-	return card
+	return outer
 end
 
 -- "Still choosing: Vindicta, Nuying", or in a big raid the first few and "+37 more".
@@ -176,14 +215,39 @@ local function footer(roll)
 	return stillChoosing(roll)
 end
 
-local function fillCard(card, roll)
+-- Nothing for you to do with it: you've chosen, it's in line for approval, or it's decided.
+local function canShrink(roll)
+	return busy and (roll.decided or roll.queued or (roll.chosen and not roll.approval)) and true or false
+end
+
+-- Who gets it, or who would.
+local function lineState(roll)
+	local first = roll.bids[1]
+	if roll.winner then return "|cffffd100" .. roll.winner .. "|r" end
+	if roll.decided then return "|cff999999" .. (roll.keeper and "kept for " .. roll.keeper or "nobody") .. "|r" end
+	if not first then return "|cff999999nobody yet|r" end
+	return EPGP.ColoredName(first.name, first.class) .. (first.guest and "" or string.format(" %.2f", first.effective)) .. (roll.tied and ORANGE .. " tied|r" or "")
+end
+
+local function fillLine(card, roll)
 	local name, quality, texture = itemText(roll.item)
 	local r, g, b = GetItemQualityColor(quality)
-	card.item = roll.item
+	card:SetBackdropBorderColor(r, g, b, 0.9)
+	card.line.icon:SetTexture(texture)
+	card.line.state:SetText(lineState(roll))
+	card.line.title:SetText(name)
+	card.line.title:SetTextColor(r, g, b)
+	card:SetHeight(LINE_H)
+end
+
+local function fillCard(outer, roll)
+	local card = outer.full
+	local name, quality, texture = itemText(roll.item)
+	local r, g, b = GetItemQualityColor(quality)
 	card.icon:SetTexture(texture)
 	card.title:SetText(name)
 	card.title:SetTextColor(r, g, b)
-	card:SetBackdropBorderColor(r, g, b, 0.9)
+	outer:SetBackdropBorderColor(r, g, b, 0.9)
 
 	local mine
 	for _, bid in ipairs(roll.bids) do
@@ -242,7 +306,7 @@ local function fillCard(card, roll)
 	card.foot:ClearAllPoints()
 	card.foot:SetPoint("TOPLEFT", card, "TOPLEFT", PAD, -(y + 3))
 	if foot ~= "" then y = y + 3 + card.foot:GetStringHeight() end
-	card:SetHeight(y + PAD)
+	outer:SetHeight(y + PAD)
 end
 
 local function anchorHolder()
@@ -260,31 +324,50 @@ local function anchorHolder()
 	end
 end
 
--- Oldest at the bottom, growing upwards like the game's roll windows.
+-- Oldest at the bottom, growing upwards like the game's roll windows, with a second column when it gets tall.
 refresh = function()
 	if #order == 0 then
+		busy = false
 		holder:Hide()
 		return
 	end
+	busy = busy or #order > MANY
 	if not holder:IsShown() then
 		anchorHolder()
 		holder:Show()
 	end
-	local height = 0
+	local most = UIParent:GetHeight() * 0.55
+	-- To the left when there's no room on the right.
+	local step = WIDTH + 4
+	if (holder:GetLeft() or 0) + WIDTH + step > UIParent:GetWidth() then step = -step end
+	local height, tallest, column = 0, 0, 0
 	for i, id in ipairs(order) do
-		local card = cards[i] or newCard()
+		local card, roll = cards[i] or newCard(), rolls[id]
 		cards[i] = card
-		fillCard(card, rolls[id])
+		card.id, card.item, card.canShrink = id, roll.item, canShrink(roll)
+		if card.canShrink and not roll.open then
+			card.full:Hide()
+			card.line:Show()
+			fillLine(card, roll)
+		else
+			card.line:Hide()
+			card.full:Show()
+			fillCard(card, roll)
+		end
+		if busy and height > 0 and height + card:GetHeight() > most then
+			height, column = 0, column + 1
+		end
 		card:ClearAllPoints()
-		card:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", 0, height)
+		card:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", column * step, height)
 		card:Show()
 		height = height + card:GetHeight() + 4
+		tallest = math.max(tallest, height)
 	end
 	for i = #order + 1, #cards do
 		cards[i].item = nil
 		cards[i]:Hide()
 	end
-	holder:SetHeight(math.max(1, height))
+	holder:SetHeight(math.max(1, tallest))
 end
 
 local function drop(id)
@@ -329,10 +412,21 @@ end)
 -----------------------------------------
 -- approval
 
+-- By its top edge: its height depends on how many want the item.
+local function anchorApproval(f)
+	local saved = PlayerbotEPGPDB and PlayerbotEPGPDB.approval
+	f:ClearAllPoints()
+	if saved then
+		f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", saved[1], saved[2])
+	else
+		f:SetPoint("CENTER", UIParent, "CENTER", 0, 160)
+	end
+end
+
 local function buildApproval()
 	local f = CreateFrame("Frame", "PlayerbotEPGPApproval", UIParent)
 	f:SetWidth(360)
-	f:SetPoint("CENTER", UIParent, "CENTER", 0, 160)
+	anchorApproval(f)
 	f:SetFrameStrata("DIALOG")
 	backdrop(f)
 	f:EnableMouse(true)
@@ -340,7 +434,12 @@ local function buildApproval()
 	f:SetClampedToScreen(true)
 	f:RegisterForDrag("LeftButton")
 	f:SetScript("OnDragStart", f.StartMoving)
-	f:SetScript("OnDragStop", f.StopMovingOrSizing)
+	f:SetScript("OnDragStop", function()
+		f:StopMovingOrSizing()
+		PlayerbotEPGPDB.approval = { f:GetLeft(), f:GetTop() }
+		f:SetUserPlaced(false)
+		anchorApproval(f)
+	end)
 
 	f.head = text(f, "GameFontNormalLarge")
 	f.head:SetPoint("TOP", f, "TOP", 0, -14)
@@ -532,15 +631,25 @@ function EPGP.handlers.BEND(message)
 	refreshApproval()
 end
 
+-- For the winner only: a coin for the GP, and what it cost.
+local function celebrate(roll)
+	local name, quality = itemText(roll.item)
+	local _, _, _, color = GetItemQualityColor(quality)
+	PlaySound("LOOTWINDOWCOINSOUND")
+	RaidNotice_AddMessage(RaidWarningFrame, string.format("You won %s%s|r%s", color or "|cffffffff", name, (roll.gp or 0) > 0 and " for " .. roll.gp .. " GP" or ""), ChatTypeInfo["RAID_WARNING"])
+end
+
 function EPGP.handlers.WON(message)
 	local id, _, winner, _, gp, _, _, keeper = strsplit(":", message)
 	local roll = rolls[tonumber(id)]
 	if not roll then return end
+	local before = roll.decided
 	roll.decided = GetTime()
 	roll.winner = winner ~= "" and winner or nil
 	roll.gp = tonumber(gp)
 	roll.keeper = keeper and keeper ~= "" and keeper or nil
 	roll.waiting = 0
+	if roll.winner == me() and not before then celebrate(roll) end
 	refresh()
 	refreshApproval()
 end
@@ -562,6 +671,61 @@ hooksecurefunc("RollOnLoot", function(rollID)
 			refresh()
 			return
 		end
+	end
+end)
+
+-----------------------------------------
+-- the loot window: in the way of all this, so it closes by itself once all that's left in it is being
+-- rolled for. Only the opening that started the rolls: open the corpse again and it stays open.
+
+local gameRolls = {}        -- the game's own rolls that are running: id = item
+local lastRoll, opened = 0, 0
+local watch = CreateFrame("Frame")
+watch:Hide()
+
+local function allRolling()
+	local ours = false
+	for slot = 1, GetNumLootItems() do
+		if LootSlotIsCoin(slot) then return false end
+		if LootSlotIsItem(slot) then
+			local link = GetLootSlotLink(slot)
+			local item = link and tonumber(link:match("item:(%d+)"))
+			local found
+			for _, roll in pairs(rolls) do
+				if roll.item == item and not roll.decided then found, ours = true, true end
+			end
+			for _, other in pairs(gameRolls) do found = found or other == item end
+			if not found then return false end
+		end
+	end
+	return ours
+end
+
+watch:SetScript("OnEvent", function(self, event, id)
+	if event == "START_LOOT_ROLL" then
+		local link = GetLootRollItemLink(id)
+		gameRolls[id] = link and tonumber(link:match("item:(%d+)"))
+		lastRoll = GetTime()
+	elseif event == "CANCEL_LOOT_ROLL" then
+		gameRolls[id] = nil
+	elseif event == "LOOT_OPENED" then
+		opened = GetTime()
+	elseif event == "LOOT_CLOSED" then
+		opened = 0
+		self:Hide()
+	end
+	if opened > 0 and math.abs(opened - lastRoll) < 2 then self:Show() end
+end)
+for _, event in ipairs({ "START_LOOT_ROLL", "CANCEL_LOOT_ROLL", "LOOT_OPENED", "LOOT_CLOSED" }) do watch:RegisterEvent(event) end
+
+local wait = 0
+watch:SetScript("OnUpdate", function(self, elapsed)
+	wait = wait + elapsed
+	if wait < 0.5 then return end
+	wait = 0
+	if EPGP.connected and allRolling() then
+		self:Hide()
+		CloseLoot()
 	end
 end)
 
@@ -635,7 +799,8 @@ end
 -----------------------------------------
 -- /epgp
 
--- Two made-up rolls, to see and place the list without a raid.
+-- Made-up rolls, to see and place the list and the approval window without a raid.
+local DEMO = 7
 local function demo()
 	local names = { "Tazra", "Gabrina", "Kalthor", "Gorgrok", "Kurushi", "Moorna", "Xawi" }
 	EPGP.handlers.ROLL("1:17063:0:O:45:69:17:1:34:Vindicta,Nuying,Malakor::0:4.45:4.45")
@@ -648,6 +813,12 @@ local function demo()
 	EPGP.handlers.ROLL("2:18563:0:A:105:218:55:1:0::" .. me() .. ":1:4.45:4.45")
 	EPGP.handlers.BID("2:" .. table.concat(rows, ";"))
 	EPGP.handlers.BEND("2:7")
+	for id, item in ipairs({ 17106, 17107, 18814, 17076, 18816 }) do
+		id = id + 2
+		EPGP.handlers.ROLL(id .. ":" .. item .. ":0:Q:0:100:25:1:0::" .. me() .. ":1:4.45:4.45")
+		EPGP.handlers.BID(string.format("%d:%s,%d,0,0,%.2f,%.2f;%s,%d,0,0,4.75,4.75", id, names[id - 2], id, 9 - id / 2, 9 - id / 2, names[id - 1], id - 1))
+		EPGP.handlers.BEND(id .. ":2")
+	end
 end
 
 SLASH_PLAYERBOTEPGP1 = "/epgp"
@@ -655,19 +826,19 @@ SlashCmdList.PLAYERBOTEPGP = function(message)
 	message = strtrim(message or ""):lower()
 	if message == "test" then
 		if rolls[1] or rolls[2] then
-			drop(1)
-			drop(2)
+			for id = 1, DEMO do drop(id) end
 			refresh()
 			refreshApproval()
 		else
 			demo()
 		end
 	elseif message == "reset" then
-		PlayerbotEPGPDB.rolls = nil
+		PlayerbotEPGPDB.rolls, PlayerbotEPGPDB.approval = nil, nil
 		anchorHolder()
+		if approval then anchorApproval(approval) end
 	else
 		DEFAULT_CHAT_FRAME:AddMessage("|cffffd100[EPGP]|r " .. (EPGP.connected and "Connected." or "The server hasn't answered: mod-playerbot-epgp is off or missing, or you're not in a guild."))
-		DEFAULT_CHAT_FRAME:AddMessage("/epgp test shows an example of the bid list and the approval window, and hides it again. Drag the list to move it.")
-		DEFAULT_CHAT_FRAME:AddMessage("/epgp reset puts the bid list back beside the roll windows.")
+		DEFAULT_CHAT_FRAME:AddMessage("/epgp test shows an example of the bid list and the approval window, and hides it again. Drag either to move it.")
+		DEFAULT_CHAT_FRAME:AddMessage("/epgp reset puts both back where they were.")
 	end
 end

@@ -112,7 +112,7 @@ PlayerbotEPGP.WeeklyDecay = 0
 #    PlayerbotEPGP.Loot.RollSeconds
 #        Description: Seconds players have to choose on a roll, 10 to 300. It ends sooner when every
 #                     player has chosen. Above 60, blue and green items in the same raids get it too.
-#        Default:     120
+#        Default:     180
 #
 #    PlayerbotEPGP.Loot.Approval
 #        Description: Items the raid leader hands out by hand, for guilds that haven't chosen in the
@@ -129,7 +129,7 @@ PlayerbotEPGP.WeeklyDecay = 0
 #                     counts. 0 keeps everything.
 #        Default:     1000
 
-PlayerbotEPGP.Loot.RollSeconds = 120
+PlayerbotEPGP.Loot.RollSeconds = 180
 PlayerbotEPGP.Loot.Approval = 1
 PlayerbotEPGP.Loot.ApprovalSeconds = 120
 PlayerbotEPGP.Loot.LogSize = 1000
