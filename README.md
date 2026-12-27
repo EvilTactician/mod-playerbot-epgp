@@ -1,23 +1,36 @@
-# mod-playerbot-epgp 0.1.13-alpha
+# mod-playerbot-epgp 0.8.0
 
 <div align="center">
 
 ![Interface Version](https://img.shields.io/badge/Interface-30300-blue)
 ![WoW Version](https://img.shields.io/badge/WoW-3.3.5a-orange)
-[![Version](https://img.shields.io/badge/Version-0.1.13--alpha-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
+[![Version](https://img.shields.io/badge/Version-0.8.0-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 </div>
 
 > [!NOTE]
-> This module is in early alpha, work in progress and needs proper testing on my server before I'd
-> recommend anyone else install it. It won't be long before it's in a ready state, so please hold
-> off using it and just track it or star it in the mean time. Once it is v1.0 or higher, use it.
+> This module is in beta. Everything below works on my server, but it has only been tested with one player and
+> a handful of bots, not yet in a full guild raid. A few unusual Wrath fights (Malygos, the Gunship Battle and
+> Yogg-Saron) haven't been tried either. Expect the odd bug until v1.0.
 
 EPGP loot for guild raids on [AzerothCore](https://www.azerothcore.org) (WotLK 3.3.5a) with
 [mod-playerbots](https://github.com/mod-playerbots/mod-playerbots). Everyone in the raid, players,
 altbots and random bots, earns Effort Points (EP) for bosses and pays Gear Points (GP) for the epics
 they win. A contested item goes to the highest priority: EP divided by GP.
+
+## Screenshots
+
+<img alt="Raid Standings" src="screenshots/raid-standings.png" />
+<details>
+<summary>Click for more screenshots</summary>
+  <img alt="The approval window and the bid list" src="screenshots/bids-and-approval.png" />
+  <img alt="Loot Log" src="screenshots/loot-log.png" />
+  <img alt="Raid Progress" src="screenshots/raid-progress.png" />
+  <img alt="Officer menu in Raid Standings" src="screenshots/raid-standings-officer-menu.png" />
+  <img alt="Officer menu in the Loot Log" src="screenshots/loot-log-officer-menu.png" />
+
+</details>
 
 ## How it works
 
@@ -63,6 +76,9 @@ raids are listed with what opens them) and [mod-guild-levels](https://github.com
 and needs neither.
 
 ## Installation
+
+You need the [mod-playerbots version of AzerothCore](https://github.com/mod-playerbots/azerothcore-wotlk) from
+mid-December 2026 or newer: older ones, such as one from early November 2026, don't compile with this module.
 
 1. Clone this repo into your AzerothCore `modules` folder, as `mod-playerbot-epgp`.
 2. Build the server. The database tables are created when it starts.
