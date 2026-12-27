@@ -30,7 +30,7 @@ they win. A contested item goes to the highest priority: EP divided by GP.
   item for certain classes is only for those classes.
 - **You bid with the game's own roll window**: Need is main spec, Greed is off-spec, for 25% of the price
   and only when nobody wants the item for their main spec.
-  There are two minutes to choose, and Need is only for items your class can use.
+  Need is only for items your class can use.
 - **Bots bid by what they would wear.** The module asks playerbots whether the item is an upgrade and
   checks that its stats suit the bot's role. Playerbots' own need and greed settings don't matter here,
   and keep working as they are everywhere else.
