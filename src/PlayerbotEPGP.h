@@ -136,6 +136,8 @@ namespace PlayerbotEPGP
         float effective = 0.0f;         // with the best in slot bonus
     };
 
+    constexpr uint8 NO_DIFFICULTY = 255;    // won before 0.8.3, which didn't save it
+
     struct LootEntry
     {
         uint32 id = 0;
@@ -143,6 +145,7 @@ namespace PlayerbotEPGP
         ObjectGuid::LowType winner = 0;
         uint32 item = 0;                // 0 = an adjustment
         uint32 map = 0;
+        uint8 difficulty = NO_DIFFICULTY;
         std::string source;             // the boss
         BidKind kind = BID_MAIN;
         int32 gp = 0;

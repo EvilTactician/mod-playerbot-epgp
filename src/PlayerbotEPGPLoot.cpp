@@ -62,7 +62,7 @@ namespace PlayerbotEPGP
             uint32 slot = 0;
             uint32 map = 0, instance = 0;
             uint32 guild = 0;
-            uint8 expansion = 0;
+            uint8 expansion = 0, difficulty = 0;
             std::string source;
             std::set<ObjectGuid> eligible;              // who was offered the roll
             int64 started = 0;
@@ -682,6 +682,7 @@ namespace PlayerbotEPGP
                 entry.winner = winner->guid;
                 entry.item = t.item;
                 entry.map = t.map;
+                entry.difficulty = t.difficulty;
                 entry.source = t.source;
                 entry.kind = winner->kind;
                 entry.gp = int32(gp);
@@ -888,6 +889,7 @@ namespace PlayerbotEPGP
                 t.instance = map->GetInstanceId();
                 t.guild = guildId;
                 t.expansion = raid->expansion;
+                t.difficulty = uint8(map->GetDifficulty());
                 t.started = NowMs();
                 itr = rolls.emplace(itemGuid, std::move(t)).first;
                 rollCount = uint32(rolls.size());

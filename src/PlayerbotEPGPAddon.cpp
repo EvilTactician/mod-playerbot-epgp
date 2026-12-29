@@ -309,9 +309,14 @@ namespace PlayerbotEPGP
             DungeonEncounterEntry const* encounter = sDungeonEncounterStore.LookupEntry(key);
             if (!raid || !encounter)
                 return;
+            // Wrath's 10 and 25 player versions each list their own loot, heroic with the normal of its size.
+            auto const sameSize = [&](LootEntry const& l)
+            {
+                return raid->expansion != 2 || l.difficulty == NO_DIFFICULTY || l.difficulty % 2 == encounter->difficulty % 2;
+            };
             std::vector<std::string> rows;
             for (LootEntry const& l : GetGuildData(player->GetGuildId()).ledgers[raid->expansion].loot)
-                if (l.item && l.map == mapId && l.source == encounter->encounterName[0] && rows.size() < 20)
+                if (l.item && l.map == mapId && l.source == encounter->encounterName[0] && sameSize(l) && rows.size() < 20)
                     rows.push_back(Acore::StringFormat("{},{},{},{}", l.item, NameOf(l.winner), ClassOf(l.winner), l.time));
             SendRows(player, Acore::StringFormat("BL:{}", key), rows, Acore::StringFormat("BX:{}", key));
         }

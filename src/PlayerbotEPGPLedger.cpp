@@ -133,8 +133,8 @@ namespace PlayerbotEPGP
             CharacterDatabase.EscapeString(source);
             CharacterDatabase.EscapeString(bids);
             trans->Append("REPLACE INTO `mod_playerbot_epgp_loot` (`id`, `guildid`, `expansion`, `time`, `winner`, `item`, `map`, "
-                "`source`, `kind`, `gp`, `pr`, `bids`) VALUES ({}, {}, {}, {}, {}, {}, {}, '{}', {}, {}, {:.2f}, '{}')",
-                l.id, guildId, expansion, l.time, l.winner, l.item, l.map, source, uint32(l.kind), l.gp, l.pr, bids);
+                "`difficulty`, `source`, `kind`, `gp`, `pr`, `bids`) VALUES ({}, {}, {}, {}, {}, {}, {}, {}, '{}', {}, {}, {:.2f}, '{}')",
+                l.id, guildId, expansion, l.time, l.winner, l.item, l.map, l.difficulty, source, uint32(l.kind), l.gp, l.pr, bids);
         }
 
         void SaveGuild(uint32 guildId, GuildData const& data)
@@ -327,7 +327,7 @@ namespace PlayerbotEPGP
             } while (result->NextRow());
 
         if (QueryResult result = CharacterDatabase.Query("SELECT `id`, `guildid`, `expansion`, `time`, `winner`, `item`, `map`, "
-            "`source`, `kind`, `gp`, `pr`, `bids` FROM `mod_playerbot_epgp_loot` ORDER BY `id` DESC"))
+            "`difficulty`, `source`, `kind`, `gp`, `pr`, `bids` FROM `mod_playerbot_epgp_loot` ORDER BY `id` DESC"))
             do
             {
                 Field* f = result->Fetch();
@@ -341,11 +341,12 @@ namespace PlayerbotEPGP
                 l.winner = f[4].Get<uint32>();
                 l.item = f[5].Get<uint32>();
                 l.map = f[6].Get<uint32>();
-                l.source = f[7].Get<std::string>();
-                l.kind = BidKind(std::min<uint8>(f[8].Get<uint8>(), BID_ADJUSTMENT));
-                l.gp = f[9].Get<int32>();
-                l.pr = f[10].Get<float>();
-                l.bids = BidsFromText(f[11].Get<std::string>());
+                l.difficulty = f[7].Get<uint8>();
+                l.source = f[8].Get<std::string>();
+                l.kind = BidKind(std::min<uint8>(f[9].Get<uint8>(), BID_ADJUSTMENT));
+                l.gp = f[10].Get<int32>();
+                l.pr = f[11].Get<float>();
+                l.bids = BidsFromText(f[12].Get<std::string>());
                 known(f[1].Get<uint32>()).ledgers[expansion].loot.push_back(std::move(l));
                 ++items;
             } while (result->NextRow());
