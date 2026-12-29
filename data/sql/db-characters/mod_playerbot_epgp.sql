@@ -49,7 +49,6 @@ CREATE TABLE IF NOT EXISTS `mod_playerbot_epgp_loot` (
     `winner` INT UNSIGNED NOT NULL,
     `item` INT UNSIGNED NOT NULL COMMENT '0 for an officer''s GP change',
     `map` INT UNSIGNED NOT NULL,
-    `difficulty` TINYINT UNSIGNED NOT NULL DEFAULT 255 COMMENT '0 or 2: 10 players, 1 or 3: 25 (Wrath), 255 not known',
     `source` VARCHAR(100) NOT NULL DEFAULT '',
     `kind` TINYINT UNSIGNED NOT NULL COMMENT '0 main spec, 1 best in slot, 2 off-spec, 3 adjustment',
     `gp` INT NOT NULL,

@@ -136,7 +136,7 @@ namespace PlayerbotEPGP
         float effective = 0.0f;         // with the best in slot bonus
     };
 
-    constexpr uint8 NO_DIFFICULTY = 255;    // won before 0.8.2, which didn't save it
+    constexpr uint8 NO_DIFFICULTY = 255;    // won before 0.8.3, which didn't save it
 
     struct LootEntry
     {
