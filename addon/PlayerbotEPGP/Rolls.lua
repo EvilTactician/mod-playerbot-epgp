@@ -229,11 +229,21 @@ local function lineState(roll)
 	return EPGP.ColoredName(first.name, first.class) .. (first.guest and "" or string.format(" %.2f", first.effective)) .. (roll.tied and ORANGE .. " tied|r" or "")
 end
 
+-- Journal: Gear Guide's upgrade arrow, when you have that addon; it keeps the arrow current by itself. Only in the
+-- list: in the approval window it would look like advice on who should get the item.
+local function upgradeArrow(frame, roll, link, size)
+	local gearGuide = _G.JournalGearGuide
+	if type(gearGuide) == "table" and type(gearGuide.IconArrow) == "function" then
+		gearGuide.IconArrow(frame, frame.icon, roll.usable and link or nil, size)
+	end
+end
+
 local function fillLine(card, roll)
-	local name, quality, texture = itemText(roll.item)
+	local name, quality, texture, link = itemText(roll.item)
 	local r, g, b = GetItemQualityColor(quality)
 	card:SetBackdropBorderColor(r, g, b, 0.9)
 	card.line.icon:SetTexture(texture)
+	upgradeArrow(card.line, roll, link, 10)
 	card.line.state:SetText(lineState(roll))
 	card.line.title:SetText(name)
 	card.line.title:SetTextColor(r, g, b)
@@ -242,9 +252,10 @@ end
 
 local function fillCard(outer, roll)
 	local card = outer.full
-	local name, quality, texture = itemText(roll.item)
+	local name, quality, texture, link = itemText(roll.item)
 	local r, g, b = GetItemQualityColor(quality)
 	card.icon:SetTexture(texture)
+	upgradeArrow(card, roll, link)
 	card.title:SetText(name)
 	card.title:SetTextColor(r, g, b)
 	outer:SetBackdropBorderColor(r, g, b, 0.9)
