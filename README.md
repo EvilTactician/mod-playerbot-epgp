@@ -1,10 +1,10 @@
-# mod-playerbot-epgp 0.8.0
+# mod-playerbot-epgp 0.8.1
 
 <div align="center">
 
 ![Interface Version](https://img.shields.io/badge/Interface-30300-blue)
 ![WoW Version](https://img.shields.io/badge/WoW-3.3.5a-orange)
-[![Version](https://img.shields.io/badge/Version-0.8.0-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
+[![Version](https://img.shields.io/badge/Version-0.8.1-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 </div>
@@ -95,7 +95,8 @@ its points to someone else, change or refund its cost, or charge it as off-spec.
 
 `/epgp test` shows an example of the bid list and the approval window. Drag either to move it, and
 `/epgp reset` puts them back. With more than four items at once, those that don't need you shrink to one line:
-click one to open it. The loot window closes by itself once all that's left in it is being rolled for. Open the
+click one to open it. With [Journal: Gear Guide](https://github.com/EvilTactician/JournalGearGuide) 3.2.1 or newer, an item
+that's an upgrade for you has a green arrow in the list. The loot window closes by itself once all that's left in it is being rolled for. Open the
 corpse again if you need it: then it stays open.
 
 ## Best in slot lists
