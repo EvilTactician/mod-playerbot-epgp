@@ -41,6 +41,7 @@
 #include <cmath>
 #include <mutex>
 #include <set>
+#include <tuple>
 #include <unordered_set>
 
 namespace PlayerbotEPGP
@@ -55,11 +56,11 @@ namespace PlayerbotEPGP
 
         struct TrackedRoll
         {
-            uint32 id = 0;                              // the item's low guid
+            uint32 id = 0;                              // what the addon knows it by
             uint32 group = 0;
             uint32 item = 0;
             int32 random = 0;                           // property, or minus the suffix, as playerbots takes it
-            uint32 slot = 0;
+            std::unordered_map<ObjectGuid, uint32> shownSlots;  // where each player's game has it, see FindShownRoll
             uint32 map = 0, instance = 0;
             uint32 guild = 0;
             uint8 expansion = 0, difficulty = 0;
@@ -83,11 +84,23 @@ namespace PlayerbotEPGP
             bool leftFor = false;                       // an officer keeps it to hand out
             std::string keptFor;                        // nobody wanted it: who may take it
             bool timed = false;                         // the core's own timer is extended
-            void const* stripped = nullptr;             // the packet Need was last taken out of
+        };
+        // Everything on a corpse is rolled for under the corpse's guid, and two instances can have corpses with the same one.
+        struct RollKey
+        {
+            uint32 group = 0;
+            ObjectGuid source;                          // corpse or chest
+            uint32 slot = 0;                            // the item's place in its loot
+
+            bool operator<(RollKey const& other) const
+            {
+                return std::tie(group, source, slot) < std::tie(other.group, other.source, other.slot);
+            }
         };
         // Written by the packet hooks on map threads (behind the lock) and by UpdateRolls, while those rest.
         std::mutex rollLock;
-        std::map<ObjectGuid, TrackedRoll> rolls;
+        std::map<RollKey, TrackedRoll> rolls;
+        uint32 lastRollId = 0;
         std::atomic<uint32> rollCount{ 0 };             // so a packet without any roll open costs nothing
 
         std::unordered_map<ObjectGuid::LowType, std::unordered_set<uint32>> mailed;
@@ -102,28 +115,64 @@ namespace PlayerbotEPGP
             bool raid = false;                          // in an EPGP raid
             bool timed = false;
             std::unordered_set<ObjectGuid> noNeed;      // players of a class that can't use it
-            void const* stripped = nullptr;
         };
-        std::map<ObjectGuid, PlainRoll> plainRolls;
+        std::map<RollKey, PlainRoll> plainRolls;
         constexpr uint32 CORE_ROLL_SECONDS = 60;
         constexpr uint32 CORPSE_SECONDS = 10 * MINUTE;
         constexpr uint32 APPROVAL_HOLD_MS = 60 * IN_MILLISECONDS;
 
         int64 NowMs() { return int64(GameTime::GetGameTimeMS().count()); }
 
-        Roll* FindRoll(Group* group, ObjectGuid itemGuid)
+        Roll* FindRoll(Group* group, RollKey const& key)
         {
             for (Roll const* roll : group->GetRolls())
-                if (roll->itemGUID == itemGuid)
+                if (roll->lootedGUID == key.source && roll->itemSlot == key.slot)
                     return const_cast<Roll*>(roll);
             return nullptr;
         }
 
-        bool Hold(TrackedRoll& t, Group* group, ObjectGuid itemGuid)
+        // By the slot in a player's packets: quest items sit in other slots for other players.
+        Roll* FindShownRoll(Group* group, ObjectGuid source, uint32 shownSlot, ObjectGuid player)
+        {
+            for (Roll const* roll : group->GetRolls())
+                if (roll->lootedGUID == source && roll->GetSlotFor(player) == shownSlot)
+                    return const_cast<Roll*>(roll);
+            return nullptr;
+        }
+
+        // The same for a roll that's only just starting, which the group doesn't list yet.
+        uint32 LootSlot(Map* map, ObjectGuid source, uint32 shownSlot, ObjectGuid player)
+        {
+            Loot const* loot = nullptr;
+            if (Creature* creature = map->GetCreature(source))
+                loot = &creature->loot;
+            else if (GameObject* go = map->GetGameObject(source))
+                loot = &go->loot;
+            if (loot)
+                for (uint32 slot = 0; slot < loot->items.size() + loot->quest_items.size(); ++slot)
+                    if (loot->GetSlotFor(slot, player) == shownSlot)
+                        return slot;
+            return shownSlot;
+        }
+
+        // The core keeps its list of rolls to itself, but ends a roll by its place in it.
+        class GroupRolls : public Group
+        {
+        public:
+            static void Count(Group* group, Roll* roll)
+            {
+                Rolls& list = group->*(&GroupRolls::RollId);
+                auto itr = std::find(list.begin(), list.end(), roll);
+                if (itr != list.end())
+                    group->CountTheRoll(itr);
+            }
+        };
+
+        bool Hold(TrackedRoll& t, Group* group, RollKey const& key)
         {
             if (t.held)
                 return true;
-            Roll* roll = FindRoll(group, itemGuid);
+            Roll* roll = FindRoll(group, key);
             if (!roll)
                 return false;
             ++roll->totalPlayersRolling;
@@ -494,10 +543,14 @@ namespace PlayerbotEPGP
             return nullptr;
         }
 
-        // Keeps the core from ending the roll too early. A corpse has one timer for everything on it.
-        // Nor does it disappear while that runs.
+        // Keeps the core from ending the roll too early. The roll has a timer, and its corpse one for everything on it.
+        // Nor does the corpse disappear while that runs.
         void ExtendTimer(Roll* roll, uint32 mapId, uint32 instance, uint32 ms)
         {
+            // The core only lets time pass: a negative step gives some back.
+            uint32 const left = roll->GetTimeLeft();
+            if (left < ms)
+                roll->UpdateTimeout(uint32(int32(left) - int32(ms)));
             Loot* loot = roll->getLoot();
             Map* map = loot ? sMapMgr->FindMap(mapId, instance) : nullptr;
             if (!map)
@@ -579,25 +632,28 @@ namespace PlayerbotEPGP
 
         // An epic everyone passed on is kept for the raid leader, or for an officer when the leader is a bot or not
         // around, so the bots don't pick it up. The core is telling everyone and opens it to all right after.
-        void KeepUnwanted(Player* player, ObjectGuid itemGuid)
+        void KeepUnwanted(Player* player, ObjectGuid lootedGuid, uint32 shownSlot)
         {
             Group* group = player->GetGroup();
             Map* map = player->FindMap();
             if (!group || !map)
                 return;
+            Roll* roll = FindShownRoll(group, lootedGuid, shownSlot, player->GetGUID());
+            if (!roll)
+                return;
+            RollKey const key{ uint32(group->GetGUID().GetCounter()), lootedGuid, roll->itemSlot };
             TrackedRoll* t = nullptr;
             {
                 std::lock_guard<std::mutex> guard(rollLock);
-                auto itr = rolls.find(itemGuid);
+                auto itr = rolls.find(key);
                 if (itr != rolls.end())
                     t = &itr->second;
-                else if (auto plain = plainRolls.find(itemGuid); plain == plainRolls.end() || !plain->second.raid)
+                else if (auto plain = plainRolls.find(key); plain == plainRolls.end() || !plain->second.raid)
                     return;
             }
             if (t && t->leftFor)
                 return;
-            Roll* roll = FindRoll(group, itemGuid);
-            LootItem* item = roll && roll->isValid() ? ItemOf(roll) : nullptr;
+            LootItem* item = roll->isValid() ? ItemOf(roll) : nullptr;
             ItemTemplate const* proto = item ? sObjectMgr->GetItemTemplate(item->itemid) : nullptr;
             // Everyone in the raid gets the same packet: the first one settles it.
             if (!proto || proto->Quality < ITEM_QUALITY_EPIC || item->is_looted || item->rollWinnerGUID)
@@ -636,7 +692,6 @@ namespace PlayerbotEPGP
         void Finish(TrackedRoll& t, Group* group, Roll* roll, Bid const* winner, std::vector<Bid> const& bids, ObjectGuid keepFor)
         {
             ItemTemplate const* proto = sObjectMgr->GetItemTemplate(t.item);
-            ObjectGuid const itemGuid = roll->itemGUID;
             ObjectGuid const winnerGuid = winner ? ObjectGuid::Create<HighGuid::Player>(winner->guid) : ObjectGuid::Empty;
             Player* player = winner ? ObjectAccessor::FindPlayer(winnerGuid) : nullptr;
 
@@ -662,7 +717,7 @@ namespace PlayerbotEPGP
             uint32 const had = player ? player->GetItemCount(t.item, true) : 0;
             t.finishing = true;
             t.leftFor = bool(keepFor);
-            group->CountTheRoll(group->GetRoll(itemGuid));      // deletes the roll
+            GroupRolls::Count(group, roll);      // deletes the roll
             if (item && !item->is_looted)
                 if (Map* map = sMapMgr->FindMap(t.map, t.instance))
                     KeepCorpse(map, source);
@@ -739,12 +794,12 @@ namespace PlayerbotEPGP
         }
 
         // Returns whether the roll is over for the module.
-        bool Update(TrackedRoll& t, ObjectGuid itemGuid, uint32& budget)
+        bool Update(TrackedRoll& t, RollKey const& key, uint32& budget)
         {
             Group* group = sGroupMgr->GetGroupByGUID(t.group);
-            if (!group || !Hold(t, group, itemGuid))
+            if (!group || !Hold(t, group, key))
                 return true;    // settled by the core, or the raid is gone
-            Roll* roll = FindRoll(group, itemGuid);
+            Roll* roll = FindRoll(group, key);
             LootItem* item = roll && roll->isValid() ? ItemOf(roll) : nullptr;
             if (!item || !Enabled)
             {
@@ -823,28 +878,19 @@ namespace PlayerbotEPGP
             return uint32(std::max<int64>(1000, started + int64(seconds) * IN_MILLISECONDS - NowMs()));
         }
 
-        // One packet may go to several players, so a Need taken out is put back for the next one.
-        void LimitNeed(WorldPacket& packet, void const*& stripped, bool noNeed)
+        void LimitNeed(WorldPacket& packet, bool noNeed)
         {
-            uint8 votes = packet.read<uint8>(36);
-            if (stripped == &packet)
-                votes |= ROLL_FLAG_TYPE_NEED;
-            stripped = nullptr;
-            if ((votes & ROLL_FLAG_TYPE_NEED) && noNeed)
-            {
-                votes &= ~ROLL_FLAG_TYPE_NEED;
-                stripped = &packet;
-            }
-            packet.put<uint8>(36, votes);
+            if (noNeed)
+                packet.put<uint8>(36, packet.read<uint8>(36) & ~ROLL_FLAG_TYPE_NEED);
         }
 
         void OnStartRoll(Player* player, WorldPacket& packet)
         {
-            // item guid, map, slot, item, random suffix, random property, count, countdown, votes
+            // corpse or chest guid, map, slot, item, random suffix, random property, count, countdown, votes
             if (packet.size() < 37)
                 return;
-            ObjectGuid const itemGuid(packet.read<uint64>(0));
-            uint32 const mapId = packet.read<uint32>(8), itemId = packet.read<uint32>(16);
+            ObjectGuid const lootedGuid(packet.read<uint64>(0));
+            uint32 const mapId = packet.read<uint32>(8), shownSlot = packet.read<uint32>(12), itemId = packet.read<uint32>(16);
             Map* map = player->FindMap();
             if (!map || map->GetId() != mapId || !player->GetGroup())
                 return;
@@ -852,9 +898,11 @@ namespace PlayerbotEPGP
             uint32 const guildId = map->IsRaid() ? GetRaidGuild(map) : 0;
             RaidInfo const* raid = guildId ? FindRaid(mapId, uint8(map->GetDifficulty())) : nullptr;
 
+            RollKey const key{ uint32(player->GetGroup()->GetGUID().GetCounter()), lootedGuid, LootSlot(map, lootedGuid, shownSlot, player->GetGUID()) };
+
             std::lock_guard<std::mutex> guard(rollLock);
-            auto itr = rolls.find(itemGuid);
-            auto plain = plainRolls.find(itemGuid);
+            auto itr = rolls.find(key);
+            auto plain = plainRolls.find(key);
             // What a roll started as, it stays, also when it's sent again after a relog.
             if (plain != plainRolls.end() || (itr == rolls.end() && (!raid || !IsEPGPItem(proto))))
             {
@@ -863,7 +911,7 @@ namespace PlayerbotEPGP
                     uint32 const seconds = guildId ? GetConfig().rollSeconds : GetConfig().otherRollSeconds;
                     if (!guildId && seconds <= CORE_ROLL_SECONDS)
                         return;
-                    plain = plainRolls.emplace(itemGuid, PlainRoll{ uint32(player->GetGroup()->GetGUID().GetCounter()), mapId,
+                    plain = plainRolls.emplace(key, PlainRoll{ uint32(player->GetGroup()->GetGUID().GetCounter()), mapId,
                         map->GetInstanceId(), NowMs(), seconds, guildId != 0 }).first;
                 }
                 PlainRoll& p = plain->second;
@@ -873,33 +921,33 @@ namespace PlayerbotEPGP
                     return;
                 if (!IsBot(player) && proto && !ClassAllowed(player, proto))
                     p.noNeed.insert(player->GetGUID());
-                LimitNeed(packet, p.stripped, p.noNeed.contains(player->GetGUID()));
+                LimitNeed(packet, p.noNeed.contains(player->GetGUID()));
                 return;
             }
             if (itr == rolls.end())
             {
                 TrackedRoll t;
-                t.id = itemGuid.GetCounter();
+                t.id = ++lastRollId;
                 t.group = player->GetGroup()->GetGUID().GetCounter();
                 t.item = itemId;
                 uint32 const suffix = packet.read<uint32>(20);
                 t.random = suffix ? -int32(suffix) : int32(packet.read<uint32>(24));
-                t.slot = packet.read<uint32>(12);
                 t.map = mapId;
                 t.instance = map->GetInstanceId();
                 t.guild = guildId;
                 t.expansion = raid->expansion;
                 t.difficulty = uint8(map->GetDifficulty());
                 t.started = NowMs();
-                itr = rolls.emplace(itemGuid, std::move(t)).first;
+                itr = rolls.emplace(key, std::move(t)).first;
                 rollCount = uint32(rolls.size());
             }
             TrackedRoll& t = itr->second;
             t.eligible.insert(player->GetGUID());
+            t.shownSlots[player->GetGUID()] = shownSlot;
 
             // The game's window shows this time, and Need only for who can use the item.
             packet.put<uint32>(32, TimeLeft(t.started, GetConfig().rollSeconds));
-            LimitNeed(packet, t.stripped, !IsBot(player) && !CanUse(player, proto));
+            LimitNeed(packet, !IsBot(player) && !CanUse(player, proto));
         }
 
         class LootServerScript : public ServerScript
@@ -917,8 +965,8 @@ namespace PlayerbotEPGP
                 }
                 else if (packet.GetOpcode() == SMSG_LOOT_ALL_PASSED)
                 {
-                    if (Enabled && session->GetPlayer() && packet.size() >= 8)
-                        KeepUnwanted(session->GetPlayer(), ObjectGuid(packet.read<uint64>(0)));
+                    if (Enabled && session->GetPlayer() && packet.size() >= 12)
+                        KeepUnwanted(session->GetPlayer(), ObjectGuid(packet.read<uint64>(0)), packet.read<uint32>(8));
                 }
                 else if (packet.GetOpcode() == SMSG_LOOT_ROLL && rollCount)
                 {
@@ -926,9 +974,9 @@ namespace PlayerbotEPGP
                     if (!group)
                         return;
                     std::lock_guard<std::mutex> guard(rollLock);
-                    for (auto& [guid, t] : rolls)
+                    for (auto& [key, t] : rolls)
                         if (!t.held && t.group == group->GetGUID().GetCounter())
-                            Hold(t, group, guid);
+                            Hold(t, group, key);
                 }
             }
 
@@ -938,19 +986,25 @@ namespace PlayerbotEPGP
                 if (packet.GetOpcode() != SMSG_LOOT_ROLL || !rollCount || packet.size() < 24)
                     return true;
                 Group* group = session->GetPlayer() ? session->GetPlayer()->GetGroup() : nullptr;
-                if (!group || packet.read<uint64>(0))
+                if (!group)
                     return true;
+                ObjectGuid const source(packet.read<uint64>(0));
                 uint32 const slot = packet.read<uint32>(8), item = packet.read<uint32>(20);
                 ObjectGuid const target(packet.read<uint64>(12));
                 bool finishing = false, tracked = false;
                 {
                     std::lock_guard<std::mutex> guard(rollLock);
-                    for (auto const& [guid, t] : rolls)
-                        if (t.item == item && t.slot == slot && t.group == group->GetGUID().GetCounter())
+                    for (auto const& [key, t] : rolls)
+                    {
+                        if (key.source != source || t.item != item || t.group != group->GetGUID().GetCounter())
+                            continue;
+                        auto shown = t.shownSlots.find(session->GetPlayer()->GetGUID());
+                        if ((shown != t.shownSlots.end() ? shown->second : key.slot) == slot)
                         {
                             tracked = true;
                             finishing |= t.finishing;
                         }
+                    }
                 }
                 if (!tracked)
                     return true;
@@ -996,12 +1050,12 @@ namespace PlayerbotEPGP
         if (!rollCount)
             return;
         uint32 budget = BOTS_PER_TICK;
-        std::vector<ObjectGuid> done;
-        for (auto& [guid, t] : rolls)
+        std::vector<RollKey> done;
+        for (auto& [key, t] : rolls)
         {
             if (t.source.empty())
                 if (Group* group = sGroupMgr->GetGroupByGUID(t.group))
-                    if (Roll* roll = FindRoll(group, guid))
+                    if (Roll* roll = FindRoll(group, key))
                         if (Loot* loot = roll->getLoot())
                             for (ObjectGuid member : t.eligible)
                                 if (Player* player = ObjectAccessor::FindPlayer(member))
@@ -1010,16 +1064,16 @@ namespace PlayerbotEPGP
                                         t.source = LootSource(player->GetMap(), loot->sourceWorldObjectGUID);
                                         break;
                                     }
-            if (Update(t, guid, budget))
+            if (Update(t, key, budget))
             {
                 if (!t.finishing)
                     if (Group* group = sGroupMgr->GetGroupByGUID(t.group))
                         ForAddonPlayers(group, [&](Player* player) { SendAddon(player, Acore::StringFormat("GONE:{}", t.id)); });
-                done.push_back(guid);
+                done.push_back(key);
             }
         }
-        for (ObjectGuid guid : done)
-            rolls.erase(guid);
+        for (RollKey const& key : done)
+            rolls.erase(key);
         rollCount = uint32(rolls.size());
     }
 
