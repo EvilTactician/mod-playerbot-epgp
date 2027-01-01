@@ -1,10 +1,10 @@
-# mod-playerbot-epgp 0.8.3
+# mod-playerbot-epgp 0.8.4
 
 <div align="center">
 
 ![Interface Version](https://img.shields.io/badge/Interface-30300-blue)
 ![WoW Version](https://img.shields.io/badge/WoW-3.3.5a-orange)
-[![Version](https://img.shields.io/badge/Version-0.8.3-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
+[![Version](https://img.shields.io/badge/Version-0.8.4-green)](https://github.com/EvilTactician/mod-playerbot-epgp)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 </div>
@@ -78,7 +78,7 @@ and needs neither.
 ## Installation
 
 You need the [mod-playerbots version of AzerothCore](https://github.com/mod-playerbots/azerothcore-wotlk) from
-mid-December 2026 or newer: older ones, such as one from early November 2026, don't compile with this module.
+1 January 2027 or newer: the core's loot rolls changed, and older ones don't compile with this module.
 
 1. Clone this repo into your AzerothCore `modules` folder, as `mod-playerbot-epgp`.
 2. Build the server. The database tables are created when it starts.
